@@ -1,0 +1,2095 @@
+---
+title: "Untargered metabolomics WGCNA and mediation analysis"
+output: 
+  html_document:
+    code_folding: hide
+---
+
+```{r setup, include=FALSE, warning=F, message=F}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(knitr)
+library(tidyverse)
+library(kableExtra)
+library(R.utils)
+library(reshape2)
+library(ggpubr)
+library(pheatmap)
+library(patchwork)
+library(UpSetR)
+library(grid)
+library(GGally)
+
+library(lme4)
+library(lmerTest)
+library(emmeans)
+library(lavaan)
+
+library(reformulas)
+library(variancePartition)
+library(parallel)
+library(mediation)
+library(BiocParallel)
+
+library(WGCNA)
+library(km2gcn)
+
+
+
+fmt_est <- function(est, lb, ub) {
+  sprintf("%.1f (%.1f, %.1f)", est, lb, ub)
+}
+
+fmt_p <- function(p) {
+  ifelse(p < 0.001, "< 0.001", sprintf("%.3f", p))
+}
+
+fmt_var <- function(v) {
+  sprintf("%.1f%%", v * 100)
+}
+
+prepare_block <- function(df, DASHcomp=TRUE) {
+  
+  if (DASHcomp) {
+    df_temp <-
+      df %>% 
+        mutate(contrast = 
+                 factor(contrast,
+                        levels = c("DASH4D vs baseline",
+                                   "Comparison vs baseline",
+                                   "DASH4D vs Comparison"
+                                   )
+                        )
+               )
+  } else {
+    df_temp <-
+      df %>% 
+        mutate(contrast = 
+                 factor(contrast,
+                        levels = c("Low sodium vs baseline",
+                                   "High sodium vs baseline",
+                                   "Low sodium vs High sodium"
+                                   )
+                        )
+               )
+  }
+  
+  df_temp %>%
+    arrange(PC, contrast) %>%
+    group_by(PC) %>%
+    mutate(
+      var_exp_fmt = ifelse(row_number() == 1, fmt_var(first(var_exp)), ""),
+      pc_label    = ifelse(row_number() == 1, as.character(first(PC)), "")
+    ) %>%
+    ungroup() %>%
+    transmute(
+      pc_label,
+      contrast = as.character(contrast),
+      var_exp_fmt,
+      est_fmt = fmt_est(estimate, lb, ub),
+      p_fmt   = fmt_p(p.value)
+    )
+}
+
+dir.create("../intermediate/metabolomics/included/paper", recursive=TRUE, showWarnings=F)
+
+
+```
+
+## 1. Data loading and process
+
+### 1.1 Load data
+
+```{r read metabo intermediate data, include=T}
+
+## file path
+INTERMEDIATE_FECAL_METABO = 
+  "../intermediate/metabolomics/included/fecal_metabolites_filtered_nodrug_impute_with_diet.tsv"
+INTERMEDIATE_FECAL_ANNO = 
+  "../intermediate/metabolomics/included/fecal_metabolites_anno.tsv"
+INTERMEDIATE_PLASMA_METABO =
+  "../intermediate/metabolomics/included/plasma_metabolites_filtered_nodrug_impute_with_diet.tsv"
+INTERMEDIATE_PLASMA_ANNO =
+  "../intermediate/metabolomics/included/plasma_metabolites_anno.tsv"
+
+## load pre-processed metabolomics data with metadata
+fecal_metabo_diet <- read.table(INTERMEDIATE_FECAL_METABO, header=T, sep="\t") %>%
+  mutate(diet = factor(diet, levels=c("baseline", "CH","CL","DH","DL")),
+         visit = factor(visit, levels=c("PRI", "FP1", "FP2", "FP3", "FP4")))%>%
+  dplyr::select(-X572)
+plasma_metabo_diet <- read.table(INTERMEDIATE_PLASMA_METABO, header=T, sep="\t")%>%
+  mutate(diet = factor(diet, levels=c("baseline", "CH","CL","DH","DL")),
+         visit = factor(visit, levels=c("SV3", "FP1", "FP2", "FP3", "FP4")))%>%
+  dplyr::select(-X572)
+
+## load annotations for metabolomics data
+fecal_metabo_anno <- read.delim2(INTERMEDIATE_FECAL_ANNO,
+                                header=T,
+                                sep="\t") %>% 
+  mutate(CHEM_ID = paste("X", CHEM_ID, sep=""))
+
+plasma_metabo_anno <- read.delim2(INTERMEDIATE_PLASMA_ANNO,
+                                header=T,
+                                sep="\t") %>% 
+  mutate(CHEM_ID = paste("X", CHEM_ID, sep=""))
+
+```
+
+### 1.2 data filter and transformation
+
+```{r data-prepare, include=T}
+
+## filter out feeding period without fasting glucose or SBP data
+fecal_metabo_diet_complete <- fecal_metabo_diet %>%
+  filter(!is.na(fb_glucose) & 
+         !is.na(SBP))
+
+plasma_metabo_diet_complete <- plasma_metabo_diet %>%
+  filter(!is.na(fb_glucose) & 
+         !is.na(SBP))
+
+# ## sensitivity analysis
+# %>% 
+#   filter(paste(pptid, diet) %in%
+#            paste(fecal_metabo_diet_complete$pptid,
+#                  fecal_metabo_diet_complete$diet))
+
+
+## metadata with baseline
+metadata_fecal_withbaseline <-
+  fecal_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(c(pptid:visit))
+
+metadata_plasma_withbaseline <-
+  plasma_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>% 
+  dplyr::select(c(pptid:visit))
+
+
+## metabolites data with baseline
+### log2 transformation
+metabo_fecal_withbaseline <-
+  fecal_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(-c(pptid:visit)) %>%
+  apply(2,function(x){log(x,2)})
+
+metabo_plasma_withbaseline <-
+  plasma_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(-c(pptid:visit)) %>%
+  apply(2,function(x){log(x,2)})
+
+## outcome with baseline
+outcome_fecal_withbaseline <-
+  fecal_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>% 
+  dplyr::select(SBP, fb_glucose)
+
+outcome_plasma_withbaseline <-
+  plasma_metabo_diet_complete %>% 
+  column_to_rownames("specimen_label") %>% 
+  dplyr::select(SBP, fb_glucose)
+
+```
+
+### 1.3 regress individual and period effect out
+
+Regress individual and period effect out:
+
+- We included baseline data in this step to get better BLUP estimation
+
+- In downstream analysis, baseline data was not included
+
+```{r regress individual and period effect out, include=T}
+
+#' Regress effect out in multi-core fashion for high-dimensional data
+#'
+#' Take residuals based on formulas,
+#' can be run on multiple features with multi-core fashion
+#'
+#' @param feature_matrix   matrix of raw features. Row as sample, column as feature
+#' @param metadata_df     dataframe of metadata with Row names as the same as the feature matrix
+#' @param formula regression formula. E.g.: ~1+(1|id)
+#' @param fxn function to extract residuals: function(fit) residuals(fit, type = "response")
+#' @param ncore number of cores. Default: 8
+#' @param REML use REML for estimation
+#'
+#' @return matrix of residual features
+regress_effect_out <- function(feature_matrix,
+                               metadata_df,
+                               formula,
+                               fxn,
+                               ncores=8,
+                               REML=FALSE) {
+  ## register cores
+  register(MulticoreParam(ncores))
+  
+  ## list of all fits
+  fit_list <- fitVarPartModel(t(feature_matrix),
+                              formula,
+                              metadata_df,
+                              REML=REML,
+                              fxn=fxn)
+  
+  ## return it as data frame
+  t(do.call(rbind, fit_list))
+
+}
+
+## formula to regress individual and visit effect out
+randindvisit_form <- ~1+ visit +(1|pptid)
+
+## function to extract residuals
+residual_function <- function(fit) residuals(fit, type = "response")
+
+## fecal
+
+### NOTE: we included the baseline value for the residual estimation since
+### it would decrease the subject-level variation and improve the BLUP estimation
+
+### regress out period effect and individual effect for metabolites
+fecal_visitresidual_matrix <-
+  regress_effect_out(feature_matrix=metabo_fecal_withbaseline,
+                     metadata_df=fecal_metabo_diet_complete %>%
+                       column_to_rownames("specimen_label"),
+                     formula=randindvisit_form,
+                     fxn=residual_function)
+
+### filter out baseline data
+fecal_visitresidual_matrix_nobaseline <-
+  fecal_visitresidual_matrix[
+    !str_detect(rownames(fecal_visitresidual_matrix),"(PRI)|(SV3)"),
+    ]
+
+
+### regress out period effect and individual effect for outcomes
+outcome_fecal_visitresidual_matrix <-
+  regress_effect_out(feature_matrix=outcome_fecal_withbaseline,
+                     metadata_df=fecal_metabo_diet_complete %>%
+                       column_to_rownames("specimen_label"),
+                     formula=randindvisit_form,
+                     fxn=residual_function)
+
+### filter out baseline data
+outcome_fecal_visitresidual_matrix_nobaseline <-
+  outcome_fecal_visitresidual_matrix[
+    !str_detect(rownames(outcome_fecal_visitresidual_matrix ),"(PRI)|(SV3)"),
+    ]
+
+
+### exposure data
+exposure_fecal <- fecal_metabo_diet_complete %>%
+  filter(diet != "baseline") %>%
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(DASH, sodium) %>%
+  mutate(DASH_num = ifelse(DASH == "DASH diet", 1, 0),
+         sodium_num = ifelse(sodium == "low sodium", 1, 0))
+
+
+
+## plasma
+
+### NOTE: we included the baseline value for the residual estimation since
+### it would decrease the subject-level variation and improve the BLUP estimation
+
+### regress out period effect and individual effect for metabolites
+plasma_visitresidual_matrix <-
+  regress_effect_out(feature_matrix=metabo_plasma_withbaseline,
+                     metadata_df=plasma_metabo_diet_complete %>%
+                       column_to_rownames("specimen_label"),
+                     formula=randindvisit_form,
+                     fxn=residual_function)
+
+### filter out baseline data
+plasma_visitresidual_matrix_nobaseline <-
+  plasma_visitresidual_matrix[
+    !str_detect(rownames(plasma_visitresidual_matrix),"(PRI)|(SV3)"),
+    ]
+
+
+### regress out period effect and individual effect for outcomes
+outcome_plasma_visitresidual_matrix <-
+  regress_effect_out(feature_matrix=outcome_plasma_withbaseline,
+                     metadata_df=plasma_metabo_diet_complete %>%
+                       column_to_rownames("specimen_label"),
+                     formula=randindvisit_form,
+                     fxn=residual_function)
+
+### filter out baseline data
+outcome_plasma_visitresidual_matrix_nobaseline <-
+  outcome_plasma_visitresidual_matrix[
+    !str_detect(rownames(outcome_plasma_visitresidual_matrix ),"(PRI)|(SV3)"),
+    ]
+
+
+### exposure data
+exposure_plasma <- plasma_metabo_diet_complete %>%
+  filter(diet != "baseline") %>%
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(DASH, sodium) %>%
+  mutate(DASH_num = ifelse(DASH == "DASH diet", 1, 0),
+         sodium_num = ifelse(sodium == "low sodium", 1, 0))
+
+
+save(fecal_visitresidual_matrix_nobaseline,
+     outcome_fecal_visitresidual_matrix_nobaseline,
+     exposure_fecal,
+     plasma_visitresidual_matrix_nobaseline,
+     outcome_plasma_visitresidual_matrix_nobaseline,
+     exposure_plasma,
+     file="../intermediate/metabolomics/included/paper/regress_visitresidual_out_data.RData")
+
+load("../intermediate/metabolomics/included/paper/regress_visitresidual_out_data.RData")
+
+```
+
+
+## 2. WGCNA
+
+### 2.1 Helper functions for WGCNA
+
+- `orient_eigengenes`: to align the direction of eigengenes with the direction of the module members (for the whole matrix)
+
+- `orient_eigengene_vector`: to align the direction of eigengenes with the direction of the module members (for single module)
+
+- `rank_metabolites_by_kME`: rank the metabolites within a module by kME
+
+- `build_all_hub_eigengenes`: filter the hub metabolites based on kME threshold and calculate the PC1 for the core metabolites only
+
+
+```{r helper function for WGCNA, include=T}
+
+#' Align the sign of eigengenes with average value of the members
+#'
+#'
+#' @param M_residualized  residual feature matrix
+#' @param module_labels the labels for the module
+#' @param MEs the eigengenes from the WGCNA
+#'
+#' @return matrix of residual features
+orient_eigengenes <- function(M_residualized, module_labels, MEs) {
+  module_ids <- colnames(MEs)
+  MEs_oriented <- MEs
+  for (mod_col in module_ids) {
+    mod_num <- gsub("^ME", "", mod_col)
+    if (mod_num == "0" || mod_num == "grey") next
+    members <- names(module_labels)[module_labels == mod_num]
+    members <- intersect(members, colnames(M_residualized))
+    if (length(members) == 0) next
+    member_avg <- rowMeans(scale(M_residualized[, members, drop = FALSE]))
+    if (cor(MEs[, mod_col], member_avg) < 0) {
+      MEs_oriented[, mod_col] <- -MEs[, mod_col]
+    }
+  }
+  colnames(MEs_oriented) <- gsub("^ME", "Module_", colnames(MEs_oriented))
+
+  MEs_oriented
+}
+
+
+#' Align a eigengene vector with the member direction
+#' 
+#' Helper function for build_all_hub_eigengenes
+#'
+#' @param M_residualized  residual feature matrix
+#' @param module_labels the labels for the module
+#' @param MEs the eigengenes from the WGCNA
+#'
+#' @return aligned vector
+orient_eigengene_vector <- function(pc, M_residualized, members) {
+  members <- intersect(members, colnames(M_residualized))
+  if (length(members) == 0) return(pc)
+  member_avg <- rowMeans(scale(M_residualized[, members, drop = FALSE]))
+  if (cor(pc, member_avg) < 0) pc <- -pc
+  pc
+}
+
+#' Rank the metabolites by kME
+#' 
+#' Helper function for build_all_hub_eigengenes
+#'
+#' @param M residual feature matrix
+#' @param MEs the eigengenes from the WGCNA
+#' @param module_labels the labels for all modules
+#' @param target_module the target module name
+#' @param maxPOutliers caps how much weight outliers can lose for WGCNA. Default: consistent with WGCNA function
+#' @param hub_theshold the kME threshold for hub metabolites. Default: 0.7
+#'
+#' @return dataframe of ranked metabolites by kME
+rank_metabolites_by_kME <- function(M,
+                                    MEs,
+                                    module_labels,
+                                    target_module,
+                                    maxPOutliers = 0.10,
+                                    hub_threshold = 0.7) {
+
+  target_module <- as.character(target_module)
+
+  # Restrict to this module's members only
+  members <- names(module_labels)[as.character(module_labels) == target_module]
+  members <- intersect(members, colnames(M))
+  if (length(members) == 0) {
+    stop("No metabolites found for module '", target_module, "'.")
+  }
+
+  # Match the eigengene column name -- handles both "ME1"/"1" and
+  # "Module_1" naming conventions depending on how MEs was constructed
+  me_col_candidates <- c(
+    paste0("ME", target_module),
+    paste0("Module_", target_module),
+    target_module
+  )
+  me_col <- intersect(me_col_candidates, colnames(MEs))
+  if (length(me_col) == 0) {
+    stop("Could not find an eigengene column for module '", target_module,
+         "' in MEs. Available columns: ", paste(colnames(MEs), collapse = ", "))
+  }
+  me_col <- me_col[1]
+
+  module_eigengene <- MEs[, me_col]
+  module_data <- M[, members, drop = FALSE]
+
+  # kME = bicor between each metabolite and its module's eigengene,
+  # with an associated p-value via WGCNA::corPvalueStudent
+  kME_vals <- WGCNA::bicor(module_data, module_eigengene, maxPOutliers = maxPOutliers)
+  kME_vals <- as.numeric(kME_vals)
+
+  n_samples <- nrow(M)
+  kME_pvals <- WGCNA::corPvalueStudent(kME_vals, nSamples = n_samples)
+
+  result <- data.frame(
+    metabolite = members,
+    kME = kME_vals,
+    kME_pvalue = kME_pvals,
+    hub_flag = abs(kME_vals) >= hub_threshold,
+    row.names = NULL
+  )
+
+  result[order(-abs(result$kME)), ]
+}
+
+#' Bulid eigengenes (PC1) for all hub genes
+#' 
+#' To calculate PC1 for hub genes (eigengenes for hub genes)
+#'
+#' @param M residual feature matrix
+#' @param module_labels the labels for all modules
+#' @param MEs the eigengenes from the WGCNA
+#' @param kme_threshold the kME threshold for hub metabolites. Default: 0.7
+#' @param min_hub_members the minimum number of hub genes. Default: 3
+#'
+#' @return list: eigengene for hub genes, hub membership, diagnostics of variance explained
+build_all_hub_eigengenes <- function(M, module_labels, MEs, kme_threshold = 0.7, min_hub_members = 3) {
+  modules <- setdiff(unique(as.character(module_labels)), "0")  # exclude grey/unassigned
+
+  hub_eigengenes <- list()
+  hub_membership <- list()
+  diagnostics <- list()
+
+  for (mod in modules) {
+    ranked <- rank_metabolites_by_kME(M, MEs, module_labels, target_module = mod,
+                                        hub_threshold = kme_threshold)
+    hub_members <- ranked$metabolite[ranked$hub_flag]
+    full_members <- ranked$metabolite
+
+    if (length(hub_members) < min_hub_members) {
+      diagnostics[[mod]] <- data.frame(
+        module = mod, n_full = length(full_members), n_hub = length(hub_members),
+        pct_var_full = NA, pct_var_hub = NA, dropped = TRUE
+      )
+      next
+    }
+
+    pca_full <- prcomp(M[, full_members, drop = FALSE], scale. = TRUE)
+    pct_var_full <- (pca_full$sdev[1]^2) / sum(pca_full$sdev^2) * 100
+
+    pca_hub <- prcomp(M[, hub_members, drop = FALSE], scale. = TRUE)
+    pct_var_hub <- (pca_hub$sdev[1]^2) / sum(pca_hub$sdev^2) * 100
+
+    hub_pc1 <- orient_eigengene_vector(pca_hub$x[, 1], M, hub_members)
+
+    hub_eigengenes[[mod]] <- hub_pc1
+    hub_membership[[mod]] <- hub_members
+    diagnostics[[mod]] <- data.frame(
+      module = mod, n_full = length(full_members), n_hub = length(hub_members),
+      pct_var_full = pct_var_full, pct_var_hub = pct_var_hub, dropped = FALSE
+    )
+  }
+
+  # Build the eigengene matrix EXPLICITLY with cbind + manual colnames,
+  # rather than relying on as.data.frame()'s name inference -- this
+  # guarantees module IDs survive exactly as given, with no "X" prefix
+  # mangling or other silent renaming, even for purely-numeric module labels.
+  eigengene_mat <- do.call(cbind, hub_eigengenes)
+  colnames(eigengene_mat) <- paste0("Module_", names(hub_eigengenes))
+  eigengene_df <- as.data.frame(eigengene_mat, check.names = FALSE)
+
+  list(
+    eigengenes = eigengene_df,
+    membership = hub_membership,
+    diagnostics = do.call(rbind, diagnostics)
+  )
+}
+
+```
+
+
+### 2.2 Run WGCNA for fecal untargeted metabolomics
+
+```{r WGCNA pathway fecal, include=T}
+
+
+## allow multiple threads for WGCNA
+allowWGCNAThreads()
+
+## pick soft power
+powers <- c(1:20)
+fecal_sft <- pickSoftThreshold(
+  fecal_visitresidual_matrix_nobaseline,
+  powerVector = powers,
+  networkType = "signed",     
+  corFnc = "bicor",              # use biweight midcorrelation instead of Pearson
+  corOptions = list(maxPOutliers = 0.10),  # caps how much weight outliers can lose
+  verbose = 5
+)
+
+## Visualize to pick the power
+##'look for the smallest power where the
+##'scale-free topology fit (R^2) plateaus near/above ~0.85-0.90
+
+par(mfrow = c(1, 2))
+plot(fecal_sft$fitIndices[, 1],
+     -sign(fecal_sft$fitIndices[, 3]) * fecal_sft$fitIndices[, 2],
+     xlab = "Soft Threshold (power)", ylab = "Scale Free Topology Model Fit, signed R^2",
+     type = "n", main = "Scale independence")
+text(fecal_sft$fitIndices[, 1], -sign(fecal_sft$fitIndices[, 3]) * fecal_sft$fitIndices[, 2],
+     labels = powers, col = "red")
+abline(h = 0.85, col = "red")
+
+plot(fecal_sft$fitIndices[, 1], fecal_sft$fitIndices[, 5],
+     xlab = "Soft Threshold (power)", ylab = "Mean Connectivity",
+     type = "n", main = "Mean connectivity")
+text(fecal_sft$fitIndices[, 1], fecal_sft$fitIndices[, 5], labels = powers, col = "red")
+
+## obtain the soft power
+fecal_soft_power <- fecal_sft$powerEstimate
+
+set.seed(123214) 
+## run WGCNA modules
+fecal_net <- blockwiseModules(
+  fecal_visitresidual_matrix_nobaseline,
+  power = fecal_soft_power,
+  networkType = "signed",
+  TOMType = "signed",
+  corType = "bicor",                        
+  maxPOutliers = 0.10,
+  deepSplit = 4, #default
+  minModuleSize = 10, #10
+  numericLabels = TRUE,
+  saveTOMs = FALSE,
+  verbose = 3
+)
+
+fecal_module_colors <- setNames(
+  labels2colors(fecal_net$colors),
+  colnames(fecal_visitresidual_matrix_nobaseline)
+)
+
+fecal_net_for_km2gcn <- list(
+  moduleColors = fecal_module_colors,
+  MEs = fecal_net$MEs
+)
+
+dir.create("../intermediate/metabolomics/included/paper/WGCNA_Kmeans_fecal/", recursive=T)
+
+## --- Run km2gcn ---
+fecal_km2gcn_result <- applykM2WGCNA(
+  net.label   = "fecal_visitresidual",
+  net.file    = fecal_net_for_km2gcn,
+  expr.data   = fecal_visitresidual_matrix_nobaseline,
+  beta        = fecal_soft_power,
+  n.iterations = 20,
+  meg         = 20,
+  job.path    = "../intermediate/metabolomics/included/paper/WGCNA_Kmeans_fecal/",   # create this dir first: dir.create("~/dash4d_wgcna_km2gcn/")
+  tom.matrix  = NULL,             # saveTOMs=FALSE in your original run, so none precomputed
+  net.type    = "signed",
+  plot.evolution = TRUE,
+  plot.go     = FALSE,            # avoids the gProfileR dependency, which is archived/may not install
+  min.genes.for.grey = 400         # your 360 grey easily clears this, so grey competes as its own centroid
+)
+
+
+## Module assignment per metabolite, and module eigengenes per sample
+fecal_module_labels <- fecal_km2gcn_result$moduleLabels            
+fecal_module_eigengenes <- fecal_km2gcn_result$MEs
+
+colnames(fecal_module_eigengenes) <-
+  paste("ME", 1:max(fecal_module_labels), sep="")
+
+## show module sizes, including "0" = unassigned/grey (not a real module)
+print("Fecal module sizes (post km2gcn refinement)")
+table(fecal_module_labels)
+
+## plot the dendrogram
+plotDendroAndColors(
+  fecal_net$dendrograms[[1]],
+  fecal_km2gcn_result$moduleColors[fecal_net$blockGenes[[1]]],
+  "Module colors",
+  dendroLabels=FALSE,
+  hang = 0.03,
+  addGuide = TRUE,
+  guideHang = 0.05,
+  main = "FeceMetabolites clustering and module assignment"
+)
+
+
+
+## module membership dataframe
+fecal_module_membership <- data.frame(
+  metabolite = names(fecal_module_labels),
+  module = fecal_module_labels,
+  row.names = NULL
+)
+
+
+
+## align the eigengenes with the mean value of each module
+fecal_module_eigengenes_oriented <- 
+  orient_eigengenes(fecal_visitresidual_matrix_nobaseline,
+                    fecal_module_labels,
+                    fecal_module_eigengenes)
+
+## print eigengene correlation
+pheatmap(
+  cor(fecal_module_eigengenes_oriented),
+  display_numbers = F,
+  number_color = "black",
+  color = colorRampPalette(c("blue", "white", "red"))(100),
+  breaks = seq(-1, 1, length.out = 101),
+  cluster_rows=F, cluster_cols=F,
+  main = "Feces: Module eigengene correlation"
+)
+
+## filter out unclustered metabolites
+fecal_grey_col <- grep("Module_0$|Module_grey$", colnames(fecal_module_eigengenes_oriented))
+if (length(fecal_grey_col) > 0) {
+  fecal_module_eigengenes_oriented <- fecal_module_eigengenes_oriented[, -fecal_grey_col, drop = FALSE]
+}
+
+
+## get hub genes and eigengenes for hub genes
+fecal_hub_result <- build_all_hub_eigengenes(fecal_visitresidual_matrix_nobaseline,
+                                             fecal_module_labels, fecal_module_eigengenes,
+                                             kme_threshold = 0.7)
+
+fecal_hub_diagnostics <- fecal_hub_result$diagnostics
+
+## any modules get dropped ( < 3 hub genes)
+nrow(fecal_hub_diagnostics[fecal_hub_diagnostics$dropped, ])
+
+
+fecal_hub_diagnostics_p1_data <- fecal_hub_diagnostics %>%
+  mutate(n_nonhub = n_full - n_hub) %>%
+  dplyr::select(module, n_hub, n_nonhub) %>%
+  pivot_longer(cols = c(n_hub, n_nonhub), names_to = "type", values_to = "n") %>%
+  mutate(
+    type = factor(type, levels = c("n_nonhub", "n_hub"),
+                  labels = c("Non-core", "Core metabolites")),
+    module = factor(module,
+                    levels = fecal_hub_diagnostics$module[order(-fecal_hub_diagnostics$n_full)])
+  )
+
+fecal_hub_diagnostics_p1 <- 
+  fecal_hub_diagnostics_p1_data %>%
+  ggplot() +
+  aes(x = module, y = n, fill = type) +
+  geom_col(position = "stack") +
+  scale_fill_manual(values = c("Non-core" = "grey75", "Core metabolites" = "steelblue")) +
+  labs(x = "Module", y = "Number of genes", fill = NULL,
+       title = "Module size: core vs. non-core fecal metabolites") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top")
+
+
+fecal_hub_diagnostics_p2_data <- fecal_hub_diagnostics %>%
+  dplyr::select(module, pct_var_full, pct_var_hub) %>%
+  pivot_longer(cols = c(pct_var_full, pct_var_hub), names_to = "type", values_to = "pct_var") %>%
+  mutate(
+    type = factor(type, levels = c("pct_var_full", "pct_var_hub"),
+                  labels = c("Full module", "Core metabolites")),
+    module = factor(module,
+                    levels = fecal_hub_diagnostics$module[order(-fecal_hub_diagnostics$n_full)])
+  )
+
+fecal_hub_diagnostics_p2 <- fecal_hub_diagnostics_p2_data %>%
+  ggplot() +
+  aes(x = module, y = pct_var, group = module) +
+  geom_line(color = "grey60") +
+  geom_point(aes(color = type), size = 2) +
+  scale_color_manual(values = c("Full module" = "grey40", "Core metabolites" = "firebrick")) +
+  labs(x = "Module", y = "% variance explained", color = NULL,
+       title = "Variance explained: full module vs. fecal core metabolites") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top")
+
+fecal_hub_diagnostics_p1/fecal_hub_diagnostics_p2
+
+
+## print eigengene correlation for core metabolites
+pheatmap(
+  cor(fecal_hub_result$eigengenes),
+  display_numbers = F,
+  number_color = "black",
+  color = colorRampPalette(c("blue", "white", "red"))(100),
+  breaks = seq(-1, 1, length.out = 101),
+  cluster_rows=F, cluster_cols=F,
+  main = "Feces: Module eigengene correlation (core metabolites only)"
+)
+
+
+fecal_kME_df <- data.frame()
+
+for (module in unique(fecal_module_membership$module)) {
+  if (module == 0){
+    next
+  } else {
+    temp_kME <- rank_metabolites_by_kME(fecal_visitresidual_matrix_nobaseline,
+                                    fecal_module_eigengenes,
+                                    fecal_module_labels,
+                                    module,
+                                    maxPOutliers = 0.10,
+                                    hub_threshold = 0.7) %>%
+      dplyr::select(metabolite, kME, hub_flag)
+    
+    fecal_kME_df <- rbind(fecal_kME_df, temp_kME)
+  }
+}
+
+
+fecal_module_membership_withkme <-
+  merge(fecal_module_membership,
+        fecal_kME_df,
+        by="metabolite", all.x=T)
+
+
+write.table(fecal_module_membership_withkme,
+          "../intermediate/metabolomics/included/paper/fecal_WGCNA_membership.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+
+```
+
+
+### 2.3 Run WGCNA for plasma untargeted metabolomics
+
+```{r WGCNA pathway plasma, include=T}
+
+
+
+## allow multiple threads for WGCNA
+allowWGCNAThreads()
+
+## pick soft power
+powers <- c(1:20)
+plasma_sft <- pickSoftThreshold(
+  plasma_visitresidual_matrix_nobaseline,
+  powerVector = powers,
+  networkType = "signed",     # matches your choice above
+  corFnc = "bicor",              # <- use biweight midcorrelation instead of Pearson
+  corOptions = list(maxPOutliers = 0.10),  # caps how much weight outliers can lose
+  verbose = 5
+)
+
+# Visualize to pick the power: look for the smallest power where the
+##'look for the smallest power where the
+##'scale-free topology fit (R^2) plateaus near/above ~0.85-0.90
+
+par(mfrow = c(1, 2))
+plot(plasma_sft$fitIndices[, 1],
+     -sign(plasma_sft$fitIndices[, 3]) * plasma_sft$fitIndices[, 2],
+     xlab = "Soft Threshold (power)", ylab = "Scale Free Topology Model Fit, signed R^2",
+     type = "n", main = "Scale independence")
+text(plasma_sft$fitIndices[, 1], -sign(plasma_sft$fitIndices[, 3]) * plasma_sft$fitIndices[, 2],
+     labels = powers, col = "red")
+abline(h = 0.85, col = "red")
+
+plot(plasma_sft$fitIndices[, 1], plasma_sft$fitIndices[, 5],
+     xlab = "Soft Threshold (power)", ylab = "Mean Connectivity",
+     type = "n", main = "Mean connectivity")
+text(plasma_sft$fitIndices[, 1], plasma_sft$fitIndices[, 5], labels = powers, col = "red")
+
+## obtain soft power
+plasma_soft_power <- plasma_sft$powerEstimate
+
+set.seed(15214)
+## run WGCNA modules
+plasma_net <- blockwiseModules(
+  plasma_visitresidual_matrix_nobaseline,
+  power = plasma_soft_power,
+  networkType = "signed",
+  TOMType = "signed",
+  corType = "bicor",                        # <- same robust correlation here
+  maxPOutliers = 0.10,
+  deepSplit = 4, 
+  minModuleSize = 10,
+  numericLabels = TRUE,
+  saveTOMs = FALSE,
+  verbose = 3
+)
+
+
+plasma_module_colors <- setNames(
+  labels2colors(plasma_net$colors),
+  colnames(plasma_visitresidual_matrix_nobaseline)
+)
+
+plasma_net_for_km2gcn <- list(
+  moduleColors = plasma_module_colors,
+  MEs = plasma_net$MEs
+)
+
+dir.create("../intermediate/metabolomics/included/paper/WGCNA_Kmeans_plasma/", recursive=T)
+
+## --- Run km2gcn ---
+plasma_km2gcn_result <- applykM2WGCNA(
+  net.label   = "plasma_visitresidual",
+  net.file    = plasma_net_for_km2gcn,
+  expr.data   = plasma_visitresidual_matrix_nobaseline,
+  beta        = plasma_soft_power,
+  n.iterations = 20,
+  meg         = 20,
+  job.path    = "../intermediate/metabolomics/included/paper/WGCNA_Kmeans_plasma/",   # create this dir first: dir.create("~/dash4d_wgcna_km2gcn/")
+  tom.matrix  = NULL,             # saveTOMs=FALSE in your original run, so none precomputed
+  net.type    = "signed",
+  plot.evolution = TRUE,
+  plot.go     = FALSE,            # avoids the gProfileR dependency, which is archived/may not install
+  min.genes.for.grey = 500         # your 360 grey easily clears this, so grey competes as its own centroid
+)
+
+
+## Module assignment per metabolite, and module eigengenes per sample
+plasma_module_labels <- plasma_km2gcn_result$moduleLabels            
+plasma_module_eigengenes <- plasma_km2gcn_result$MEs
+
+colnames(plasma_module_eigengenes) <-
+  paste("ME", 1:max(plasma_module_labels), sep="")
+
+## show module sizes, including "0" = unassigned/grey (not a real module)
+print("plasma module sizes (post km2gcn refinement)")
+table(plasma_module_labels)
+
+## plot the dendrogram
+plotDendroAndColors(
+  plasma_net$dendrograms[[1]],
+  plasma_km2gcn_result$moduleColors[plasma_net$blockGenes[[1]]],
+  "Module colors",
+  dendroLabels=FALSE,
+  hang = 0.03,
+  addGuide = TRUE,
+  guideHang = 0.05,
+  main = "FeceMetabolites clustering and module assignment"
+)
+
+
+
+## module membership dataframe
+plasma_module_membership <- data.frame(
+  metabolite = names(plasma_module_labels),
+  module = plasma_module_labels,
+  row.names = NULL
+)
+
+
+
+## align the eigengenes with the mean value of each module
+plasma_module_eigengenes_oriented <- 
+  orient_eigengenes(plasma_visitresidual_matrix_nobaseline,
+                    plasma_module_labels,
+                    plasma_module_eigengenes)
+
+## print eigengene correlation
+pheatmap(
+  cor(plasma_module_eigengenes_oriented),
+  display_numbers = F,
+  number_color = "black",
+  color = colorRampPalette(c("blue", "white", "red"))(100),
+  breaks = seq(-1, 1, length.out = 101),
+  cluster_rows=F, cluster_cols=F,
+  main = "Feces: Module eigengene correlation"
+)
+
+## filter out unclustered metabolites
+plasma_grey_col <- grep("Module_0$|Module_grey$", colnames(plasma_module_eigengenes_oriented))
+if (length(plasma_grey_col) > 0) {
+  plasma_module_eigengenes_oriented <- plasma_module_eigengenes_oriented[, -plasma_grey_col, drop = FALSE]
+}
+
+
+## get hub genes and eigengenes for hub genes
+plasma_hub_result <- build_all_hub_eigengenes(plasma_visitresidual_matrix_nobaseline,
+                                             plasma_module_labels, plasma_module_eigengenes,
+                                             kme_threshold = 0.7)
+
+plasma_hub_diagnostics <- plasma_hub_result$diagnostics
+
+## any modules get dropped ( < 3 hub genes)
+nrow(plasma_hub_diagnostics[plasma_hub_diagnostics$dropped, ])
+
+
+plasma_hub_diagnostics_p1_data <- plasma_hub_diagnostics %>%
+  mutate(n_nonhub = n_full - n_hub) %>%
+  dplyr::select(module, n_hub, n_nonhub) %>%
+  pivot_longer(cols = c(n_hub, n_nonhub), names_to = "type", values_to = "n") %>%
+  mutate(
+    type = factor(type, levels = c("n_nonhub", "n_hub"),
+                  labels = c("Non-core", "Core metabolites")),
+    module = factor(module,
+                    levels = plasma_hub_diagnostics$module[order(-plasma_hub_diagnostics$n_full)])
+  )
+
+plasma_hub_diagnostics_p1 <- 
+  plasma_hub_diagnostics_p1_data %>%
+  ggplot() +
+  aes(x = module, y = n, fill = type) +
+  geom_col(position = "stack") +
+  scale_fill_manual(values = c("Non-core" = "grey75", "Core metabolites" = "steelblue")) +
+  labs(x = "Module", y = "Number of genes", fill = NULL,
+       title = "Module size: core vs. non-core plasma metabolites") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top")
+
+
+plasma_hub_diagnostics_p2_data <- plasma_hub_diagnostics %>%
+  dplyr::select(module, pct_var_full, pct_var_hub) %>%
+  pivot_longer(cols = c(pct_var_full, pct_var_hub), names_to = "type", values_to = "pct_var") %>%
+  mutate(
+    type = factor(type, levels = c("pct_var_full", "pct_var_hub"),
+                  labels = c("Full module", "Core metabolites")),
+    module = factor(module,
+                    levels = plasma_hub_diagnostics$module[order(-plasma_hub_diagnostics$n_full)])
+  )
+
+plasma_hub_diagnostics_p2 <- plasma_hub_diagnostics_p2_data %>%
+  ggplot() +
+  aes(x = module, y = pct_var, group = module) +
+  geom_line(color = "grey60") +
+  geom_point(aes(color = type), size = 2) +
+  scale_color_manual(values = c("Full module" = "grey40", "Core metabolites" = "firebrick")) +
+  labs(x = "Module", y = "% variance explained", color = NULL,
+       title = "Variance explained: full module vs. plasma core metabolites") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "top")
+
+plasma_hub_diagnostics_p1/plasma_hub_diagnostics_p2
+
+
+## print eigengene correlation for core metabolites
+pheatmap(
+  cor(plasma_hub_result$eigengenes),
+  display_numbers = F,
+  number_color = "black",
+  color = colorRampPalette(c("blue", "white", "red"))(100),
+  breaks = seq(-1, 1, length.out = 101),
+  cluster_rows=F, cluster_cols=F,
+  main = "Feces: Module eigengene correlation (core metabolites only)"
+)
+
+
+plasma_kME_df <- data.frame()
+
+for (module in unique(plasma_module_membership$module)) {
+  if (module == 0){
+    next
+  } else {
+    temp_kME <- rank_metabolites_by_kME(plasma_visitresidual_matrix_nobaseline,
+                                    plasma_module_eigengenes,
+                                    plasma_module_labels,
+                                    module,
+                                    maxPOutliers = 0.10,
+                                    hub_threshold = 0.7) %>%
+      dplyr::select(metabolite, kME, hub_flag)
+    
+    plasma_kME_df <- rbind(plasma_kME_df, temp_kME)
+  }
+}
+
+
+plasma_module_membership_withkme <-
+  merge(plasma_module_membership,
+        plasma_kME_df,
+        by="metabolite", all.x=T)
+
+
+write.table(plasma_module_membership_withkme,
+          "../intermediate/metabolomics/included/paper/plasma_WGCNA_membership.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+```
+
+
+## 3. The association between diet and modules
+
+### 3.1 Feces
+
+```{r fecal modules association with diet, include=T}
+
+fecal_metabolites_DASH_df_withanno <- 
+  read.csv("../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_DASH_df_withanno.tsv",
+           sep="\t",
+           header=T,
+           row.names = 1)
+
+fecal_metabolites_sodium_df_withanno <- 
+  read.csv("../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_sodium_df_withanno.tsv",
+           sep="\t",
+           header=T,
+           row.names = 1)
+
+fecal_WGCNA_DASH_df <-
+  fecal_hub_diagnostics %>% 
+  dplyr::select(module, n_full, n_hub)
+
+fecal_WGCNA_sodium_df <-
+  fecal_hub_diagnostics %>% 
+  dplyr::select(module, n_full, n_hub)
+
+fecal_module_eigengenes_oriented_z <-
+  fecal_module_eigengenes_oriented/apply(fecal_module_eigengenes_oriented,2,sd)[1]
+
+for (i in 1:nrow(fecal_WGCNA_DASH_df)) {
+  
+  cluster = fecal_WGCNA_DASH_df[i,'module']
+  cluster_ME = paste("Module_", cluster, sep="")
+  cluster_num = as.numeric(str_remove(cluster, "Module_"))
+  
+  cluster_metabolite <- fecal_module_membership %>% 
+    filter(module == cluster_num) %>% 
+    pull('metabolite')
+  
+  temp_DASH_full <- 
+    lm(fecal_module_eigengenes_oriented_z[,cluster_ME] ~ 
+         exposure_fecal$DASH_num)
+  temp_sodium_full <- 
+    lm(fecal_module_eigengenes_oriented_z[,cluster_ME] ~ 
+         exposure_fecal$sodium_num)
+  
+  fecal_WGCNA_DASH_df[i,'DASH_coef'] <- coef(summary(temp_DASH_full))[2,1]
+  fecal_WGCNA_DASH_df[i,'DASH_lb'] <- confint(temp_DASH_full)[2,1]
+  fecal_WGCNA_DASH_df[i,'DASH_ub'] <- confint(temp_DASH_full)[2,2]
+  fecal_WGCNA_DASH_df[i,'DASH_pval'] <- coef(summary(temp_DASH_full))[2,4]
+  
+  fecal_WGCNA_sodium_df[i,'sodium_coef'] <- coef(summary(temp_sodium_full))[2,1]
+  fecal_WGCNA_sodium_df[i,'sodium_lb'] <- confint(temp_sodium_full)[2,1]
+  fecal_WGCNA_sodium_df[i,'sodium_ub'] <- confint(temp_sodium_full)[2,2]
+  fecal_WGCNA_sodium_df[i,'sodium_pval'] <- coef(summary(temp_sodium_full))[2,4]
+  
+  if (cluster_ME %in% colnames(fecal_hub_result$eigengenes)){
+    temp_DASH_core <- 
+      lm((fecal_hub_result$eigengenes)[,cluster_ME] ~ 
+          exposure_fecal$DASH_num)
+    temp_sodium_core <- 
+      lm((fecal_hub_result$eigengenes)[,cluster_ME] ~ 
+          exposure_fecal$sodium_num)
+  
+    fecal_WGCNA_DASH_df[i,'DASH_core_coef'] <- coef(summary(temp_DASH_core))[2,1]
+    fecal_WGCNA_DASH_df[i,'DASH_core_lb'] <- confint(temp_DASH_core)[2,1]
+    fecal_WGCNA_DASH_df[i,'DASH_core_ub'] <- confint(temp_DASH_core)[2,2]
+    fecal_WGCNA_DASH_df[i,'DASH_core_pval'] <- coef(summary(temp_DASH_core))[2,4]
+  
+    fecal_WGCNA_sodium_df[i,'sodium_core_coef'] <- coef(summary(temp_sodium_core))[2,1]
+    fecal_WGCNA_sodium_df[i,'sodium_core_lb'] <- confint(temp_sodium_core)[2,1]
+    fecal_WGCNA_sodium_df[i,'sodium_core_ub'] <- confint(temp_sodium_core)[2,2]
+    fecal_WGCNA_sodium_df[i,'sodium_core_pval'] <- coef(summary(temp_sodium_core))[2,4]
+    
+  }
+  
+  temp_DASH_test <- fecal_metabolites_DASH_df_withanno %>%
+    filter(rownames(.) %in% cluster_metabolite)
+  
+  temp_sodium_test <- fecal_metabolites_sodium_df_withanno %>%
+    filter(rownames(.) %in% cluster_metabolite)
+  
+  fecal_WGCNA_DASH_df[i,'n_metabolite'] <- length(cluster_metabolite)
+  fecal_WGCNA_DASH_df[i,'sig_metabolite'] <- sum(temp_DASH_test$p.adj < 0.05)
+  
+  fecal_WGCNA_sodium_df[i,'n_metabolite'] <- length(cluster_metabolite)
+  fecal_WGCNA_sodium_df[i,'sig_metabolite'] <- sum(temp_sodium_test$p.adj < 0.05)
+  
+
+}
+
+
+fecal_WGCNA_DASH_df$DASH_pval_BH <-
+  p.adjust(fecal_WGCNA_DASH_df$DASH_pval, "BH")
+
+fecal_WGCNA_DASH_df$DASH_sig_BH <- 
+  fecal_WGCNA_DASH_df$DASH_pval_BH < 0.05
+
+fecal_WGCNA_sodium_df$sodium_pval_BH <-
+  p.adjust(fecal_WGCNA_sodium_df$sodium_pval, "BH")
+
+fecal_WGCNA_sodium_df$sodium_sig_BH <- 
+  fecal_WGCNA_sodium_df$sodium_pval_BH < 0.05
+
+write.table(fecal_WGCNA_DASH_df,
+          "../intermediate/metabolomics/included/paper/fecal_WGCNA_DASH_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+write.table(fecal_WGCNA_sodium_df,
+          "../intermediate/metabolomics/included/paper/fecal_WGCNA_sodium_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+```
+
+
+
+6 of 10 fecal modules are significantly associated with DASH4D diet (vs. Comparison) after BH-adjustment, 0 module is associated with sodium level
+
+
+
+### 3.2 Plasma
+
+```{r plasma modules association with diet, include=T}
+
+plasma_metabolites_DASH_df_withanno <- 
+  read.csv("../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_DASH_df_withanno.tsv",
+           sep="\t",
+           header=T,
+           row.names = 1)
+
+plasma_metabolites_sodium_df_withanno <- 
+  read.csv("../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_sodium_df_withanno.tsv",
+           sep="\t",
+           header=T,
+           row.names = 1)
+
+plasma_WGCNA_DASH_df <-
+  plasma_hub_diagnostics %>% 
+  dplyr::select(module, n_full, n_hub)
+
+plasma_WGCNA_sodium_df <-
+  plasma_hub_diagnostics %>% 
+  dplyr::select(module, n_full, n_hub)
+
+plasma_module_eigengenes_oriented_z <-
+  plasma_module_eigengenes_oriented/apply(plasma_module_eigengenes_oriented,2,sd)[1]
+
+
+for (i in 1:nrow(plasma_WGCNA_DASH_df)) {
+  
+  cluster = plasma_WGCNA_DASH_df[i,'module']
+  cluster_ME = paste("Module_", cluster, sep="")
+  cluster_num = as.numeric(str_remove(cluster, "Module_"))
+  
+  cluster_metabolite <- plasma_module_membership %>% 
+    filter(module == cluster_num) %>% 
+    pull('metabolite')
+  
+  temp_DASH_full <- 
+    lm(plasma_module_eigengenes_oriented_z[,cluster_ME] ~ 
+         exposure_plasma$DASH_num)
+  temp_sodium_full <- 
+    lm(plasma_module_eigengenes_oriented_z[,cluster_ME] ~ 
+         exposure_plasma$sodium_num)
+  
+  plasma_WGCNA_DASH_df[i,'DASH_coef'] <- coef(summary(temp_DASH_full))[2,1]
+  plasma_WGCNA_DASH_df[i,'DASH_lb'] <- confint(temp_DASH_full)[2,1]
+  plasma_WGCNA_DASH_df[i,'DASH_ub'] <- confint(temp_DASH_full)[2,2]
+  plasma_WGCNA_DASH_df[i,'DASH_pval'] <- coef(summary(temp_DASH_full))[2,4]
+  
+  plasma_WGCNA_sodium_df[i,'sodium_coef'] <- coef(summary(temp_sodium_full))[2,1]
+  plasma_WGCNA_sodium_df[i,'sodium_lb'] <- confint(temp_sodium_full)[2,1]
+  plasma_WGCNA_sodium_df[i,'sodium_ub'] <- confint(temp_sodium_full)[2,2]
+  plasma_WGCNA_sodium_df[i,'sodium_pval'] <- coef(summary(temp_sodium_full))[2,4]
+  
+  if (cluster_ME %in% colnames(plasma_hub_result$eigengenes)){
+    temp_DASH_core <- 
+      lm((plasma_hub_result$eigengenes)[,cluster_ME] ~ 
+          exposure_plasma$DASH_num)
+    temp_sodium_core <- 
+      lm((plasma_hub_result$eigengenes)[,cluster_ME] ~ 
+          exposure_plasma$sodium_num)
+  
+    plasma_WGCNA_DASH_df[i,'DASH_core_coef'] <- coef(summary(temp_DASH_core))[2,1]
+    plasma_WGCNA_DASH_df[i,'DASH_core_lb'] <- confint(temp_DASH_core)[2,1]
+    plasma_WGCNA_DASH_df[i,'DASH_core_ub'] <- confint(temp_DASH_core)[2,2]
+    plasma_WGCNA_DASH_df[i,'DASH_core_pval'] <- coef(summary(temp_DASH_core))[2,4]
+  
+    plasma_WGCNA_sodium_df[i,'sodium_core_coef'] <- coef(summary(temp_sodium_core))[2,1]
+    plasma_WGCNA_sodium_df[i,'sodium_core_lb'] <- confint(temp_sodium_core)[2,1]
+    plasma_WGCNA_sodium_df[i,'sodium_core_ub'] <- confint(temp_sodium_core)[2,2]
+    plasma_WGCNA_sodium_df[i,'sodium_core_pval'] <- coef(summary(temp_sodium_core))[2,4]
+    
+  }
+  
+  temp_DASH_test <- plasma_metabolites_DASH_df_withanno %>%
+    filter(rownames(.) %in% cluster_metabolite)
+  
+  temp_sodium_test <- plasma_metabolites_sodium_df_withanno %>%
+    filter(rownames(.) %in% cluster_metabolite)
+  
+  plasma_WGCNA_DASH_df[i,'n_metabolite'] <- length(cluster_metabolite)
+  plasma_WGCNA_DASH_df[i,'sig_metabolite'] <- sum(temp_DASH_test$p.adj < 0.05)
+  
+  plasma_WGCNA_sodium_df[i,'n_metabolite'] <- length(cluster_metabolite)
+  plasma_WGCNA_sodium_df[i,'sig_metabolite'] <- sum(temp_sodium_test$p.adj < 0.05)
+  
+
+}
+
+
+plasma_WGCNA_DASH_df$DASH_pval_BH <-
+  p.adjust(plasma_WGCNA_DASH_df$DASH_pval, "BH")
+
+plasma_WGCNA_DASH_df$DASH_sig_BH <- 
+  plasma_WGCNA_DASH_df$DASH_pval_BH < 0.05
+
+plasma_WGCNA_sodium_df$sodium_pval_BH <-
+  p.adjust(plasma_WGCNA_sodium_df$sodium_pval, "BH")
+
+plasma_WGCNA_sodium_df$sodium_sig_BH <- 
+  plasma_WGCNA_sodium_df$sodium_pval_BH < 0.05
+
+write.table(plasma_WGCNA_DASH_df,
+          "../intermediate/metabolomics/included/paper/plasma_WGCNA_DASH_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+write.table(plasma_WGCNA_sodium_df,
+          "../intermediate/metabolomics/included/paper/plasma_WGCNA_sodium_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+```
+
+10 of 28 fecal modules are significantly associated with DASH4D diet (vs. Comparison) after BH-adjustment, 4 modules are associated with sodium level
+
+
+
+## 4. Mediation of metabolites between diet and outcomes (fasting glucose, SBP)
+
+Here, we modeled all modules significantly associated with diet jointly. There will be a joint estimate for the overall mediation effect and individual module ACME (interpretation: holding other modules constant, the mediation effect by this module). We used `sem` function in `lavaan` package to model the mediation. 
+
+The 95% Confidence intervals were estimated by 2000 cluster bootstraps. Specifically, we will keep the module membership derived from the original data (unsupervised), then filter the modules for mediation analysis by their association with DASH4D or sodium (FDR-q < 0.05). For each bootstrap, we will bootstrap the individuals, take the residuals for metabolites and outcomes, get eigen-metabolites (PC1) for each module, run SEM mediation get the ML-estimate.
+
+For module $j = 1...i$, the mediator residuals are allowed covary, which accounts for the correlation between modules, we have: 
+
+\begin{align}
+M_j &= a_j X + \varepsilon_{1j}, \quad j = 1, \dots, k \\
+Y &= c X + \sum_{j=1}^{k} b_j M_j + \varepsilon_{2} \\
+\text{Cov}(\varepsilon_{1j}, \varepsilon_{1j'}) &\neq 0, \quad j \neq j' \\
+
+\\
+\\
+\text{ACME}_j &= a_j b_j \\
+\text{Total ACME} &= \sum_{j=1}^{k} a_j b_j \\
+\text{ADE} &= c, \\
+\text{Total effect} &= \sum_{j=1}^{k} a_j b_j + c
+\end{align}
+
+### 4.1 Export data for running bootstrap at server
+
+
+```{r export data for sem (bootstrap before residualization), include=T}
+
+plasma_metadata_withbaseline <-
+  plasma_metabo_diet_complete %>%
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(DASH, sodium, SBP, fb_glucose, pptid, visit) %>%
+  mutate(DASH_num = ifelse(DASH == "DASH diet", 1, 0),
+         sodium_num = ifelse(sodium == "low sodium", 1, 0))
+
+fecal_metadata_withbaseline <-
+  fecal_metabo_diet_complete %>%
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(DASH, sodium, SBP, fb_glucose, pptid, visit) %>%
+  mutate(DASH_num = ifelse(DASH == "DASH diet", 1, 0),
+         sodium_num = ifelse(sodium == "low sodium", 1, 0))
+
+
+fecal_DASH_sig_modules_mem <-
+  split(
+    fecal_module_membership %>% filter(module %in% as.numeric((fecal_WGCNA_DASH_df %>%
+                                                       filter(DASH_sig_BH) %>%
+                                                       pull(module)))) %>% pull(metabolite),
+    paste("module_",
+          fecal_module_membership %>% filter(module %in% as.numeric((fecal_WGCNA_DASH_df %>%
+                                                       filter(DASH_sig_BH) %>%
+                                                       pull(module)))) %>% pull(module),
+          sep="")
+  )
+
+plasma_DASH_sig_modules_mem <-
+  split(
+    plasma_module_membership %>% filter(module %in% as.numeric((plasma_WGCNA_DASH_df %>%
+                                                       filter(DASH_sig_BH) %>%
+                                                       pull(module)))) %>% pull(metabolite),
+    paste("module_",
+          plasma_module_membership %>% filter(module %in% as.numeric((plasma_WGCNA_DASH_df %>%
+                                                       filter(DASH_sig_BH) %>%
+                                                       pull(module)))) %>% pull(module),
+          sep="")
+  )
+
+plasma_sodium_sig_modules_mem <-
+  split(
+    plasma_module_membership %>% filter(module %in% as.numeric((plasma_WGCNA_sodium_df %>%
+                                                       filter(sodium_sig_BH) %>%
+                                                       pull(module)))) %>% pull(metabolite),
+    paste("module_",
+          plasma_module_membership %>% filter(module %in% as.numeric((plasma_WGCNA_sodium_df %>%
+                                                       filter(sodium_sig_BH) %>%
+                                                       pull(module)))) %>% pull(module),
+          sep="")
+  )
+
+# save(plasma_metadata_withbaseline,
+#      fecal_metadata_withbaseline,
+#      fecal_DASH_sig_modules_mem,
+#      plasma_DASH_sig_modules_mem,
+#      plasma_sodium_sig_modules_mem,
+#      metabo_plasma_withbaseline,
+#      metabo_fecal_withbaseline,
+#      file="../intermediate/metabolomics/included/paper/bootstrap_SEM_data.RData")
+
+
+
+
+
+```
+
+
+
+
+
+
+
+### 4.2 Visualization
+
+The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and fasting glucose 
+```{r plasma-sem-joint-all-DASH-glucose, include=T, fig.width=12, fig.height=8}
+
+load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_DASH_sem_glucose.RData")
+
+overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+
+alpha_adj <- 0.05/5
+
+
+plasma_all_DASH_sem_glucose_boot_raw <-
+  plasma_all_DASH_sem_glucose$boot_raw %>% 
+     as.data.frame() %>% 
+     mutate(ade = total - total_ind)
+
+plasma_all_DASH_sem_glucose_boot_raw_ofinterest <-
+  plasma_all_DASH_sem_glucose_boot_raw %>% 
+  dplyr::select(c(total_ind, ade, total, ind1:ind13))
+
+plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, alpha_adj/2))
+
+plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, 1- alpha_adj/2))
+
+
+plasma_all_DASH_glucose_sem_joint_summary <-
+  plasma_all_DASH_sem_glucose$summary %>%
+  filter(effect != "Prop_mediated") %>%
+  mutate(row_label = effect, group="Overall")
+
+plasma_all_DASH_glucose_sem_joint_summary$ci.lower <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
+
+plasma_all_DASH_glucose_sem_joint_summary$ci.upper <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
+
+
+
+plasma_all_DASH_glucose_sem_joint_ind <-
+  plasma_all_DASH_sem_glucose$module_results %>%
+  filter(effect == "ACME") %>%
+  mutate(row_label = module,          
+         group = "Module-specific ACME")
+
+plasma_all_DASH_glucose_sem_joint_module_order  <- 
+  plasma_all_DASH_sem_glucose$module_results %>%
+  filter(effect == "ACME") %>%
+  arrange(est) %>% pull(module)
+
+plasma_all_DASH_glucose_sem_joint_n_modules <- 
+  length(plasma_all_DASH_glucose_sem_joint_module_order)
+
+plasma_all_DASH_glucose_sem_joint_ind$ci.lower <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb[
+    paste("ind", 1:plasma_all_DASH_glucose_sem_joint_n_modules,sep="")
+    ]
+
+plasma_all_DASH_glucose_sem_joint_ind$ci.upper <-
+  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub[
+    paste("ind", 1:plasma_all_DASH_glucose_sem_joint_n_modules,sep="")
+    ]
+
+
+
+plasma_all_DASH_glucose_sem_joint_row_levels <- 
+  c(overall_order, "", plasma_all_DASH_glucose_sem_joint_module_order)
+
+plasma_all_DASH_glucose_sem_joint_df <-
+  bind_rows(plasma_all_DASH_glucose_sem_joint_summary,
+            plasma_all_DASH_glucose_sem_joint_ind) %>%
+  mutate(row_label = factor(row_label,
+                            levels = plasma_all_DASH_glucose_sem_joint_row_levels))
+
+write.table(plasma_all_DASH_glucose_sem_joint_df,
+          "../intermediate/metabolomics/included/paper/plasma_all_DASH_glucose_sem_joint_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+
+```
+
+The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and SBP
+```{r plasma-sem-joint-all-DASH-SBP, include=T, fig.width=12, fig.height=8}
+
+load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_DASH_sem_SBP.RData")
+
+overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+
+
+plasma_all_DASH_sem_SBP_boot_raw <-
+  plasma_all_DASH_sem_SBP$boot_raw %>% 
+     as.data.frame() %>% 
+     mutate(ade = total - total_ind)
+
+plasma_all_DASH_sem_SBP_boot_raw_ofinterest <-
+  plasma_all_DASH_sem_SBP_boot_raw %>% 
+  dplyr::select(c(total_ind, ade, total, ind1:ind13))
+
+plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, alpha_adj/2))
+
+plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, 1- alpha_adj/2))
+
+
+plasma_all_DASH_SBP_sem_joint_summary <-
+  plasma_all_DASH_sem_SBP$summary %>%
+  filter(effect != "Prop_mediated") %>%
+  mutate(row_label = effect, group="Overall")
+
+plasma_all_DASH_SBP_sem_joint_summary$ci.lower <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
+
+plasma_all_DASH_SBP_sem_joint_summary$ci.upper <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
+
+
+
+plasma_all_DASH_SBP_sem_joint_ind <-
+  plasma_all_DASH_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  mutate(row_label = module,          
+         group = "Module-specific ACME")
+
+plasma_all_DASH_SBP_sem_joint_module_order  <- 
+  plasma_all_DASH_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  arrange(est) %>% pull(module)
+
+plasma_all_DASH_SBP_sem_joint_n_modules <- 
+  length(plasma_all_DASH_SBP_sem_joint_module_order)
+
+plasma_all_DASH_SBP_sem_joint_ind$ci.lower <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb[
+    paste("ind", 1:plasma_all_DASH_SBP_sem_joint_n_modules,sep="")
+    ]
+
+plasma_all_DASH_SBP_sem_joint_ind$ci.upper <-
+  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub[
+    paste("ind", 1:plasma_all_DASH_SBP_sem_joint_n_modules,sep="")
+    ]
+
+
+
+plasma_all_DASH_SBP_sem_joint_row_levels <- 
+  c(overall_order, "", plasma_all_DASH_SBP_sem_joint_module_order)
+
+plasma_all_DASH_SBP_sem_joint_df <-
+  bind_rows(plasma_all_DASH_SBP_sem_joint_summary,
+            plasma_all_DASH_SBP_sem_joint_ind) %>%
+  mutate(row_label = factor(row_label,
+                            levels = plasma_all_DASH_SBP_sem_joint_row_levels))
+
+
+write.table(plasma_all_DASH_SBP_sem_joint_df,
+          "../intermediate/metabolomics/included/paper/plasma_all_DASH_SBP_sem_joint_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+```
+
+The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between sodium and SBP
+```{r plasma-sem-joint-all-sodium-SBP, include=T, fig.width=12, fig.height=8}
+
+load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_sodium_sem_SBP.RData")
+
+overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+
+
+plasma_all_sodium_sem_SBP_boot_raw <-
+  plasma_all_sodium_sem_SBP$boot_raw %>% 
+     as.data.frame() %>% 
+     mutate(ade = total - total_ind)
+
+plasma_all_sodium_sem_SBP_boot_raw_ofinterest <-
+  plasma_all_sodium_sem_SBP_boot_raw %>% 
+  dplyr::select(c(total_ind, ade, total, ind1:ind11))
+
+plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, alpha_adj/2))
+
+plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, 1- alpha_adj/2))
+
+
+plasma_all_sodium_SBP_sem_joint_summary <-
+  plasma_all_sodium_sem_SBP$summary %>%
+  filter(effect != "Prop_mediated") %>%
+  mutate(row_label = effect, group="Overall")
+
+plasma_all_sodium_SBP_sem_joint_summary$ci.lower <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
+
+plasma_all_sodium_SBP_sem_joint_summary$ci.upper <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
+
+
+
+plasma_all_sodium_SBP_sem_joint_ind <-
+  plasma_all_sodium_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  mutate(row_label = module,          
+         group = "Module-specific ACME")
+
+plasma_all_sodium_SBP_sem_joint_module_order  <- 
+  plasma_all_sodium_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  arrange(est) %>% pull(module)
+
+plasma_all_sodium_SBP_sem_joint_n_modules <- 
+  length(plasma_all_sodium_SBP_sem_joint_module_order)
+
+plasma_all_sodium_SBP_sem_joint_ind$ci.lower <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb[
+    paste("ind", 1:plasma_all_sodium_SBP_sem_joint_n_modules,sep="")
+    ]
+
+plasma_all_sodium_SBP_sem_joint_ind$ci.upper <-
+  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub[
+    paste("ind", 1:plasma_all_sodium_SBP_sem_joint_n_modules,sep="")
+    ]
+
+
+
+plasma_all_sodium_SBP_sem_joint_row_levels <- 
+  c(overall_order, "", plasma_all_sodium_SBP_sem_joint_module_order)
+
+plasma_all_sodium_SBP_sem_joint_df <-
+  bind_rows(plasma_all_sodium_SBP_sem_joint_summary,
+            plasma_all_sodium_SBP_sem_joint_ind) %>%
+  mutate(row_label = factor(row_label,
+                            levels = plasma_all_sodium_SBP_sem_joint_row_levels))
+
+write.table(plasma_all_sodium_SBP_sem_joint_df,
+          "../intermediate/metabolomics/included/paper/plasma_all_sodium_SBP_sem_joint_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+```
+
+The joint mediation effect of fecal metabolites modules and partial mediation effect of each module between DASH4D diet and fasting glucose 
+```{r fecal-sem-joint-all-DASH-glucose, include=T, fig.width=12, fig.height=8}
+
+load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/fecal_all_DASH_sem_glucose.RData")
+
+overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+
+
+fecal_all_DASH_sem_glucose_boot_raw <-
+  fecal_all_DASH_sem_glucose$boot_raw %>% 
+     as.data.frame() %>% 
+     mutate(ade = total - total_ind)
+
+fecal_all_DASH_sem_glucose_boot_raw_ofinterest <-
+  fecal_all_DASH_sem_glucose_boot_raw %>% 
+  dplyr::select(c(total_ind, ade, total, ind1:ind14))
+
+fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, alpha_adj/2))
+
+fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, 1- alpha_adj/2))
+
+
+fecal_all_DASH_glucose_sem_joint_summary <-
+  fecal_all_DASH_sem_glucose$summary %>%
+  filter(effect != "Prop_mediated") %>%
+  mutate(row_label = effect, group="Overall")
+
+fecal_all_DASH_glucose_sem_joint_summary$ci.lower <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
+
+fecal_all_DASH_glucose_sem_joint_summary$ci.upper <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
+
+
+
+fecal_all_DASH_glucose_sem_joint_ind <-
+  fecal_all_DASH_sem_glucose$module_results %>%
+  filter(effect == "ACME") %>%
+  mutate(row_label = module,          
+         group = "Module-specific ACME")
+
+fecal_all_DASH_glucose_sem_joint_module_order  <- 
+  fecal_all_DASH_sem_glucose$module_results %>%
+  filter(effect == "ACME") %>%
+  arrange(est) %>% pull(module)
+
+fecal_all_DASH_glucose_sem_joint_n_modules <- 
+  length(fecal_all_DASH_glucose_sem_joint_module_order)
+
+fecal_all_DASH_glucose_sem_joint_ind$ci.lower <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb[
+    paste("ind", 1:fecal_all_DASH_glucose_sem_joint_n_modules,sep="")
+    ]
+
+fecal_all_DASH_glucose_sem_joint_ind$ci.upper <-
+  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub[
+    paste("ind", 1:fecal_all_DASH_glucose_sem_joint_n_modules,sep="")
+    ]
+
+
+
+fecal_all_DASH_glucose_sem_joint_row_levels <- 
+  c(overall_order, "", fecal_all_DASH_glucose_sem_joint_module_order)
+
+fecal_all_DASH_glucose_sem_joint_df <-
+  bind_rows(fecal_all_DASH_glucose_sem_joint_summary,
+            fecal_all_DASH_glucose_sem_joint_ind) %>%
+  mutate(row_label = factor(row_label,
+                            levels = fecal_all_DASH_glucose_sem_joint_row_levels))
+
+
+write.table(fecal_all_DASH_glucose_sem_joint_df,
+          "../intermediate/metabolomics/included/paper/fecal_all_DASH_glucose_sem_joint_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+```
+
+The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and SBP
+```{r fecal-sem-joint-all-DASH-SBP, include=T, fig.width=12, fig.height=8}
+
+load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/fecal_all_DASH_sem_SBP.RData")
+
+overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+
+
+fecal_all_DASH_sem_SBP_boot_raw <-
+  fecal_all_DASH_sem_SBP$boot_raw %>% 
+     as.data.frame() %>% 
+     mutate(ade = total - total_ind)
+
+fecal_all_DASH_sem_SBP_boot_raw_ofinterest <-
+  fecal_all_DASH_sem_SBP_boot_raw %>% 
+  dplyr::select(c(total_ind, ade, total, ind1:ind14))
+
+fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, alpha_adj/2))
+
+fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
+     apply(2, function(x) quantile(x, 1- alpha_adj/2))
+
+
+fecal_all_DASH_SBP_sem_joint_summary <-
+  fecal_all_DASH_sem_SBP$summary %>%
+  filter(effect != "Prop_mediated") %>%
+  mutate(row_label = effect, group="Overall")
+
+fecal_all_DASH_SBP_sem_joint_summary$ci.lower <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
+
+fecal_all_DASH_SBP_sem_joint_summary$ci.upper <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
+
+
+
+fecal_all_DASH_SBP_sem_joint_ind <-
+  fecal_all_DASH_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  mutate(row_label = module,          
+         group = "Module-specific ACME")
+
+fecal_all_DASH_SBP_sem_joint_module_order  <- 
+  fecal_all_DASH_sem_SBP$module_results %>%
+  filter(effect == "ACME") %>%
+  arrange(est) %>% pull(module)
+
+fecal_all_DASH_SBP_sem_joint_n_modules <- 
+  length(fecal_all_DASH_SBP_sem_joint_module_order)
+
+fecal_all_DASH_SBP_sem_joint_ind$ci.lower <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb[
+    paste("ind", 1:fecal_all_DASH_SBP_sem_joint_n_modules,sep="")
+    ]
+
+fecal_all_DASH_SBP_sem_joint_ind$ci.upper <-
+  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub[
+    paste("ind", 1:fecal_all_DASH_SBP_sem_joint_n_modules,sep="")
+    ]
+
+
+
+fecal_all_DASH_SBP_sem_joint_row_levels <- 
+  c(overall_order, "", fecal_all_DASH_SBP_sem_joint_module_order)
+
+fecal_all_DASH_SBP_sem_joint_df <-
+  bind_rows(fecal_all_DASH_SBP_sem_joint_summary,
+            fecal_all_DASH_SBP_sem_joint_ind) %>%
+  mutate(row_label = factor(row_label,
+                            levels = fecal_all_DASH_SBP_sem_joint_row_levels))
+
+
+write.table(fecal_all_DASH_SBP_sem_joint_df,
+          "../intermediate/metabolomics/included/paper/fecal_all_DASH_SBP_sem_joint_df.tsv",
+          sep='\t', row.names=F, quote=F, na="")
+
+
+
+```
+
+
+
+
+```{r export network, include=F, eval=F}
+
+# =============================================================================
+# WGCNA Network Export: igraph-based, fully scripted/reproducible
+# Covers: metabolite name labeling, hub-status node coloring,
+#         correlation-based edge coloring/weighting, and filtering functions
+#         for both edges (by correlation magnitude) and nodes (by ID list)
+# =============================================================================
+ 
+library(igraph)
+
+# =============================================================================
+# STEP 0: Wrapper to pull inputs directly from a blockwiseModules() object
+# =============================================================================
+# Connects your existing WGCNA pipeline output directly to build_metabolite_network()
+# without needing to manually reconstruct TOM, kME, or module assignments.
+#
+# Args:
+#   net           - the blockwiseModules() output object
+#   datExpr       - the original expression/metabolite matrix passed to
+#                   blockwiseModules() (samples x metabolites) -- needed to
+#                   compute a SIGNED correlation matrix for edge coloring,
+#                   since net's internal TOM is unsigned/non-negative
+#   id_to_name    - your existing ID -> metabolite name mapping (data.frame
+#                   or named vector)
+#   module_label  - which module to extract, as a NUMBER matching net$colors
+#                   values and the numeric suffix in net$MEs column names
+#                   (e.g., 3 for module "ME3" / "kME3"). Confirmed: this
+#                   WGCNA run uses numeric labels throughout, not color names.
+#   hub_kme_threshold - |kME| cutoff for hub status (matches your existing
+#                   0.70 hub-filtering criterion)
+#   cor_type      - "bicor" (default, matches your WGCNA correlation setting)
+#                   or "pearson"
+#
+# Returns: a data.frame-ready set of inputs (adj_matrix, id_to_name subset,
+#          kME_df) that can be passed straight into build_metabolite_network()
+# =============================================================================
+ 
+prepare_inputs_from_wgcna <- function(net, datExpr, id_to_name,
+                                       module_label,
+                                       hub_kme_threshold = 0.70,
+                                       cor_type = "bicor") {
+ 
+  # ---- Module assignment vector: kept as numeric, NO labels2colors() conversion ----
+  # Confirmed: net$moduleLabels is numeric, and net$MEs columns are named "ME10",
+  # "ME0", etc. (numeric-label convention) -- NOT "MEturquoise". Converting
+  # moduleLabels to color-name strings here would break the match against MEs
+  # column names, which stay numeric. module_label should be passed as a
+  # number or numeric-like string (e.g., 3 or "3"), matching net$colors values.
+  module_colors <- net$moduleLabels
+  module_label  <- as.numeric(module_label)  # coerce in case "3" (string) was passed
+  
+ 
+  metab_ids <- colnames(datExpr)
+  names(module_colors) <- metab_ids
+ 
+  in_module <- metab_ids[module_colors == module_label]
+ 
+  if (length(in_module) == 0) {
+    stop(sprintf("No metabolites found in module '%s'. Available modules: %s",
+                  module_label, paste(sort(unique(module_colors)), collapse = ", ")))
+  }
+ 
+  message(sprintf("Module %s: %d metabolites", module_label, length(in_module)))
+ 
+  # ---- Compute SIGNED correlation matrix for this module's metabolites ----
+  expr_sub <- datExpr[, in_module, drop = FALSE]
+ 
+  adj_matrix <- if (cor_type == "bicor") {
+    WGCNA::bicor(expr_sub, use = "pairwise.complete.obs")
+  } else {
+    cor(expr_sub, use = "pairwise.complete.obs", method = "pearson")
+  }
+ 
+  # ---- Compute kME (correlation of each metabolite with its module eigengene) ----
+  # MEs columns: "ME<number>" (e.g., "ME10"); signedKME() output columns
+  # follow the same numeric convention: "kME<number>" (e.g., "kME10")
+  MEs <- net$MEs
+  colnames(MEs) <- paste0("ME", 1:max(module_colors))
+  me_col  <- paste0("ME", module_label)
+  kme_col <- paste0("kME", module_label)
+ 
+  if (!me_col %in% colnames(MEs)) {
+    stop(sprintf("Module eigengene column '%s' not found in net$MEs. Available: %s",
+                  me_col, paste(colnames(MEs), collapse = ", ")))
+  }
+ 
+  kME_all <- WGCNA::signedKME(datExpr, MEs, corFnc = cor_type)
+ 
+  if (!kme_col %in% colnames(kME_all)) {
+    stop(sprintf("kME column '%s' not found in signedKME() output. Available columns: %s",
+                  kme_col, paste(colnames(kME_all), collapse = ", ")))
+  }
+ 
+  kME_vec <- kME_all[in_module, kme_col]
+ 
+  kME_df <- data.frame(
+    id     = in_module,
+    module = module_label,
+    kME    = kME_vec,
+    row.names = NULL
+  )
+ 
+  n_hubs <- sum(abs(kME_df$kME) >= hub_kme_threshold)
+  message(sprintf("Hub metabolites (|kME| >= %.2f): %d of %d",
+                   hub_kme_threshold, n_hubs, nrow(kME_df)))
+ 
+  # ---- Subset id_to_name to this module's metabolites only ----
+  if (is.data.frame(id_to_name)) {
+    id_to_name_vec <- setNames(id_to_name$name, id_to_name$id)
+  } else {
+    id_to_name_vec <- id_to_name
+  }
+  id_to_name_sub <- id_to_name_vec[in_module]
+ 
+  list(
+    adj_matrix = adj_matrix,
+    id_to_name = id_to_name_sub,
+    kME_df     = kME_df
+  )
+}
+ 
+# =============================================================================
+# Assumes you have:
+#   - adj_matrix: a metabolite x metabolite adjacency/correlation matrix
+#     (e.g., your TOM, or bicor(), matching your existing WGCNA correlation
+#     and network type settings)
+#   - id_to_name: a named vector or data.frame mapping metabolite IDs -> names
+#   - kME_df: a data.frame with metabolite ID, module assignment, and kME
+#     (you already compute this for hub filtering at |kME| >= 0.70)
+ 
+build_metabolite_network <- function(adj_matrix,
+                                      id_to_name,      # named vector: names(id_to_name) = IDs, values = readable names
+                                      kME_df,          # data.frame: id, module, kME
+                                      hub_kme_threshold = 0.70) {
+ 
+  # Note: if using prepare_inputs_from_wgcna(), adj_matrix/kME_df are already
+  # subset to a single module -- no module_filter needed here. If building
+  # adj_matrix manually across multiple modules, subset before calling this.
+ 
+  # ---- Build igraph object from the adjacency/correlation matrix ----
+  g <- graph_from_adjacency_matrix(
+    adj_matrix,
+    mode     = "undirected",
+    weighted = TRUE,
+    diag     = FALSE
+  )
+ 
+  # ---- 1. Node labels: metabolite name instead of ID ----
+  current_ids <- V(g)$name
+  V(g)$metabolite_name <- id_to_name[current_ids]
+  V(g)$metabolite_name[is.na(V(g)$metabolite_name)] <- current_ids[is.na(V(g)$metabolite_name)]  # fallback to ID if no name found
+ 
+  # ---- 2. Node color: hub vs non-hub based on kME threshold ----
+  kme_lookup <- setNames(kME_df$kME, kME_df$id)
+  V(g)$kME <- kme_lookup[current_ids]
+  V(g)$is_hub <- !is.na(V(g)$kME) & abs(V(g)$kME) >= hub_kme_threshold
+  V(g)$node_color <- ifelse(V(g)$is_hub, "#E64B35", "#4DBBD5")  # red = hub, blue = non-hub
+ 
+  # ---- 3. Edge color and weight by correlation ----
+  # Edge weight already comes from the adjacency matrix values (E(g)$weight).
+  # Edge color: diverging scale, negative = blue, positive = red, magnitude = saturation
+  edge_cor <- E(g)$weight
+  E(g)$correlation <- edge_cor   # explicit alias, since "weight" can mean TOM or |cor| depending on input
+  E(g)$edge_color <- ifelse(edge_cor > 0,
+                              rgb(230, 75, 53, alpha = pmin(abs(edge_cor) * 255, 255), maxColorValue = 255),
+                              rgb(77, 187, 213, alpha = pmin(abs(edge_cor) * 255, 255), maxColorValue = 255))
+  E(g)$edge_width <- abs(edge_cor) * 5  # scale for plotting; adjust multiplier as needed
+ 
+  g
+}
+ 
+
+
+```
+
+
+
+```{r export plasma modules, include=F, eval=F}
+
+
+
+for (module in (1:max(plasma_module_membership$module))){
+  
+  
+  temp_inputs <- prepare_inputs_from_wgcna(
+  net          = plasma_km2gcn_result,            # your blockwiseModules() output
+  datExpr      = plasma_visitresidual_matrix_nobaseline,        # the metabolite matrix you passed into blockwiseModules()
+  id_to_name   = plasma_metabo_anno %>% 
+    mutate(name = case_when(LIPID.SN.POSITION.LEVEL != "" & LIPID.SN.POSITION.LEVEL != "Unknown" ~ LIPID.SN.POSITION.LEVEL,
+                            LIPID.MOLECULAR.SPECIES.LEVEL !="" & LIPID.MOLECULAR.SPECIES.LEVEL != "Unknown" ~ LIPID.MOLECULAR.SPECIES.LEVEL,
+                            LIPID.SPECIES.LEVEL != "" & LIPID.SPECIES.LEVEL != "Unknown" ~ LIPID.SPECIES.LEVEL,
+                            TRUE ~ PLOT_NAME))  %>%
+    dplyr::select(CHEM_ID, name) %>% rename(id = CHEM_ID) ,  # your existing ID -> name mapping
+  module_label = module,    # or numeric label if numericLabels = TRU
+  hub_kme_threshold = 0.70,
+  cor_type = "bicor"             # matches your WGCNA correlation setting
+)
+  
+  temp_g <- build_metabolite_network(
+  adj_matrix = temp_inputs$adj_matrix,
+  id_to_name = temp_inputs$id_to_name,
+  kME_df     = temp_inputs$kME_df,
+  hub_kme_threshold = 0.70
+)
+  
+  temp_g_edges <- as_data_frame(temp_g, what = "edges") %>%
+    rename(source = from, target = to)
+  
+  
+  write.table(temp_g_edges,
+              paste("../intermediate/metabolomics/included/paper/plasma_module",
+                    module, "_edges_raw.tsv", sep=""),
+              sep='\t', row.names=F, quote=F, na="")
+  
+  temp_g_nodes <- 
+    as_data_frame(temp_g, what = "vertices") %>%
+    rename(id = name)
+
+  write.table(temp_g_nodes,
+              paste("../intermediate/metabolomics/included/paper/plasma_module",
+                    module, "_nodes_raw.tsv", sep=""),
+            sep='\t', row.names=F, quote=F, na="")
+
+  
+
+}
+
+
+
+
+```
+
+
+```{r export fecal modules, include=F, eval=F}
+
+
+
+for (module in (1:max(fecal_module_membership$module))){
+  
+
+  temp_inputs <- prepare_inputs_from_wgcna(
+  net          = fecal_km2gcn_result,            # your blockwiseModules() output
+  datExpr      = fecal_visitresidual_matrix_nobaseline,        # the metabolite matrix you passed into blockwiseModules()
+  id_to_name   = fecal_metabo_anno %>% 
+    mutate(name = case_when(LIPID.SN.POSITION.LEVEL != "" & LIPID.SN.POSITION.LEVEL != "Unknown" ~ LIPID.SN.POSITION.LEVEL,
+                            LIPID.MOLECULAR.SPECIES.LEVEL !="" & LIPID.MOLECULAR.SPECIES.LEVEL != "Unknown" ~ LIPID.MOLECULAR.SPECIES.LEVEL,
+                            LIPID.SPECIES.LEVEL != "" & LIPID.SPECIES.LEVEL != "Unknown" ~ LIPID.SPECIES.LEVEL,
+                            TRUE ~ PLOT_NAME))  %>%
+    dplyr::select(CHEM_ID, name) %>% rename(id = CHEM_ID) ,  # your existing ID -> name mapping
+  module_label = module,    # or numeric label if numericLabels = TRU
+  hub_kme_threshold = 0.70,
+  cor_type = "bicor"             # matches your WGCNA correlation setting
+)
+  
+  temp_g <- build_metabolite_network(
+  adj_matrix = temp_inputs$adj_matrix,
+  id_to_name = temp_inputs$id_to_name,
+  kME_df     = temp_inputs$kME_df,
+  hub_kme_threshold = 0.70
+)
+  
+  temp_g_edges <- as_data_frame(temp_g, what = "edges") %>%
+    rename(source = from, target = to)
+  
+  
+  write.table(temp_g_edges,
+              paste("../intermediate/metabolomics/included/paper/fecal_module",
+                    module, "_edges_raw.tsv", sep=""),
+              sep='\t', row.names=F, quote=F, na="")
+  
+  temp_g_nodes <- 
+    as_data_frame(temp_g, what = "vertices") %>%
+    rename(id = name)
+
+  write.table(temp_g_nodes,
+              paste("../intermediate/metabolomics/included/paper/fecal_module",
+                    module, "_nodes_raw.tsv", sep=""),
+            sep='\t', row.names=F, quote=F, na="")
+
+  
+
+}
+
+
+
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

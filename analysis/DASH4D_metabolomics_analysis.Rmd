@@ -1,0 +1,874 @@
+---
+title: "01_Untargered_metabolomics_modeling"
+author: "ShaomingXiao"
+date: "2025-08-28"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(knitr)
+library(tidyverse)
+library(kableExtra)
+library(R.utils)
+library(reshape2)
+library(ggpubr)
+library(patchwork)
+library(UpSetR)
+library(grid)
+library(GGally)
+
+library(lme4)
+library(lmerTest)
+library(emmeans)
+
+library(mixOmics)
+library(vegan)
+library(rmcorr)
+
+library(reformulas)
+library(variancePartition)
+library(parallel)
+library(BiocParallel)
+
+library(clusterProfiler)
+
+
+fmt_est <- function(est, lb, ub) {
+  sprintf("%.1f (%.1f, %.1f)", est, lb, ub)
+}
+
+fmt_p <- function(p) {
+  ifelse(p < 0.001, "< 0.001", sprintf("%.3f", p))
+}
+
+fmt_var <- function(v) {
+  sprintf("%.1f%%", v * 100)
+}
+
+prepare_block <- function(df, DASHcomp=TRUE) {
+  
+  if (DASHcomp) {
+    df_temp <-
+      df %>% 
+        mutate(contrast = 
+                 factor(contrast,
+                        levels = c("DASH4D vs baseline",
+                                   "Comparison vs baseline",
+                                   "DASH4D vs Comparison"
+                                   )
+                        )
+               )
+  } else {
+    df_temp <-
+      df %>% 
+        mutate(contrast = 
+                 factor(contrast,
+                        levels = c("Low sodium vs baseline",
+                                   "High sodium vs baseline",
+                                   "Low sodium vs High sodium"
+                                   )
+                        )
+               )
+  }
+  
+  df_temp %>%
+    arrange(PC, contrast) %>%
+    group_by(PC) %>%
+    mutate(
+      var_exp_fmt = ifelse(row_number() == 1, fmt_var(first(var_exp)), ""),
+      pc_label    = ifelse(row_number() == 1, as.character(first(PC)), "")
+    ) %>%
+    ungroup() %>%
+    transmute(
+      pc_label,
+      contrast = as.character(contrast),
+      var_exp_fmt,
+      est_fmt = fmt_est(estimate, lb, ub),
+      p_fmt   = fmt_p(p.value)
+    )
+}
+
+
+
+```
+
+```{r read metabo intermediate data, include=T}
+
+## file path
+INTERMEDIATE_FECAL_METABO = 
+  "../data/fecal_metabolites_filtered_nodrug_impute_with_diet.tsv"
+INTERMEDIATE_FECAL_ANNO = 
+  "../data/fecal_metabolites_anno.tsv"
+INTERMEDIATE_PLASMA_METABO =
+  "../data/plasma_metabolites_filtered_nodrug_impute_with_diet.tsv"
+INTERMEDIATE_PLASMA_ANNO =
+  "../data/plasma_metabolites_anno.tsv"
+
+## drop X572: glucose 
+
+fecal_metabo_diet <- read.table(INTERMEDIATE_FECAL_METABO, header=T, sep="\t") %>%
+  mutate(diet = factor(diet, levels=c("baseline", "CH","CL","DH","DL")),
+         visit = factor(visit, levels=c("PRI", "FP1", "FP2", "FP3", "FP4"))) %>%
+  dplyr::select(-X572)
+plasma_metabo_diet <- read.table(INTERMEDIATE_PLASMA_METABO, header=T, sep="\t")%>%
+  mutate(diet = factor(diet, levels=c("baseline", "CH","CL","DH","DL")),
+         visit = factor(visit, levels=c("SV3", "FP1", "FP2", "FP3", "FP4"))) %>%
+  dplyr::select(-X572)
+
+fecal_metabo_anno <- read.delim2(INTERMEDIATE_FECAL_ANNO,
+                                header=T,
+                                sep="\t") %>% 
+  mutate(CHEM_ID = paste("X", CHEM_ID, sep=""))
+
+plasma_metabo_anno <- read.delim2(INTERMEDIATE_PLASMA_ANNO,
+                                header=T,
+                                sep="\t") %>% 
+  mutate(CHEM_ID = paste("X", CHEM_ID, sep=""))
+
+```
+
+
+
+```{r PCA data-prepare, include=T}
+
+
+## metadata with baseline
+metadata_fecal_withbaseline <-
+  fecal_metabo_diet %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(c(pptid:visit))
+
+## metabolites data with baseline
+metabo_fecal_withbaseline <-
+  fecal_metabo_diet %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(-c(pptid:visit)) %>%
+  apply(2,function(x){log(x,2)})
+
+
+metabo_fecal_withbaseline_full <- 
+  cbind(metadata_fecal_withbaseline,
+        metabo_fecal_withbaseline)
+
+
+## metadata with baseline
+metadata_plasma_withbaseline <-
+  plasma_metabo_diet %>% 
+  column_to_rownames("specimen_label") %>% 
+  dplyr::select(c(pptid:visit))
+
+## metabolites data with baseline
+metabo_plasma_withbaseline <-
+  plasma_metabo_diet %>% 
+  column_to_rownames("specimen_label") %>%
+  dplyr::select(-c(pptid:visit)) %>%
+  apply(2,function(x){log(x,2)})
+
+metabo_plasma_withbaseline_full <- 
+  cbind(metadata_plasma_withbaseline,
+        metabo_plasma_withbaseline)
+
+summary(metabo_fecal_withbaseline %>% apply(2,mean))
+summary(metabo_fecal_withbaseline %>% apply(2,sd))
+
+
+summary(metabo_plasma_withbaseline %>% apply(2,mean))
+summary(metabo_plasma_withbaseline %>% apply(2,sd))
+
+```
+
+
+
+## ICC distribution
+```{r icc distribution, include=T}
+
+calculate_icc_matrix <- function(mat, id_vec, n_cores = detectCores() - 1) {
+  cl <- makeCluster(n_cores)
+  clusterExport(cl, varlist = c("id_vec"), envir = environment())
+  clusterEvalQ(cl, library(lme4))
+  
+  icc_values <- parSapply(cl, seq_len(ncol(mat)), function(j) {
+    df <- data.frame(id = id_vec, y = mat[, j])
+    model <- tryCatch(
+      lmer(y ~ 1 + (1 | id), data = df, REML = TRUE),
+      error = function(e) NULL
+    )
+    if (is.null(model)) return(NA_real_)
+    vc <- as.data.frame(VarCorr(model))
+    var_between <- vc$vcov[vc$grp == "id"]
+    var_within  <- vc$vcov[vc$grp == "Residual"]
+    var_between / (var_between + var_within)
+  })
+  
+  stopCluster(cl)
+  names(icc_values) <- colnames(mat)
+  icc_values
+}
+
+
+calculate_var_within <- function(mat, id_vec, n_cores = detectCores() - 1) {
+  cl <- makeCluster(n_cores)
+  clusterExport(cl, varlist = c("id_vec"), envir = environment())
+  clusterEvalQ(cl, library(lme4))
+  
+  var_within <- parSapply(cl, seq_len(ncol(mat)), function(j) {
+    df <- data.frame(id = id_vec, y = mat[, j])
+    model <- tryCatch(
+      lmer(y ~ 1 + (1 | id), data = df, REML = TRUE),
+      error = function(e) NULL
+    )
+    if (is.null(model)) return(NA_real_)
+    vc <- as.data.frame(VarCorr(model))
+    var_between <- vc$vcov[vc$grp == "id"]
+    var_within  <- vc$vcov[vc$grp == "Residual"]
+    var_within
+  })
+  
+  stopCluster(cl)
+  names(var_within) <- colnames(mat)
+  var_within
+}
+
+
+calculate_var_between <- function(mat, id_vec, n_cores = detectCores() - 1) {
+  cl <- makeCluster(n_cores)
+  clusterExport(cl, varlist = c("id_vec"), envir = environment())
+  clusterEvalQ(cl, library(lme4))
+  
+  var_between <- parSapply(cl, seq_len(ncol(mat)), function(j) {
+    df <- data.frame(id = id_vec, y = mat[, j])
+    model <- tryCatch(
+      lmer(y ~ 1 + (1 | id), data = df, REML = TRUE),
+      error = function(e) NULL
+    )
+    if (is.null(model)) return(NA_real_)
+    vc <- as.data.frame(VarCorr(model))
+    var_between <- vc$vcov[vc$grp == "id"]
+    var_within  <- vc$vcov[vc$grp == "Residual"]
+    var_between
+  })
+  
+  stopCluster(cl)
+  names(var_between) <- colnames(mat)
+  var_between
+}
+
+fecal_icc <-
+  calculate_icc_matrix(metabo_fecal_withbaseline,
+                       metabo_fecal_withbaseline_full$pptid)
+
+fecal_var_within <- 
+  calculate_var_within(metabo_fecal_withbaseline,
+                       metabo_fecal_withbaseline_full$pptid)
+
+fecal_var_between <- 
+  calculate_var_between(metabo_fecal_withbaseline,
+                       metabo_fecal_withbaseline_full$pptid)
+
+fecal_var_total <- fecal_var_within + fecal_var_between
+
+plasma_icc <-
+  calculate_icc_matrix(metabo_plasma_withbaseline,
+                       metabo_plasma_withbaseline_full$pptid)
+
+plasma_var_within <- 
+  calculate_var_within(metabo_plasma_withbaseline,
+                       metabo_plasma_withbaseline_full$pptid)
+
+plasma_var_between <- 
+  calculate_var_between(metabo_plasma_withbaseline,
+                       metabo_plasma_withbaseline_full$pptid)
+
+plasma_var_total <- plasma_var_within + plasma_var_between
+
+
+summary(fecal_icc)
+summary(plasma_icc)
+
+```
+
+
+
+```{r univariate raw metabolomics data fecal, include=T}
+
+
+register(MulticoreParam(detectCores() - 1))
+
+## all fecal metabolites
+fecal_metabolites <- colnames(metabo_fecal_withbaseline)
+
+metabo_fecal_nobaseline <-
+  metabo_fecal_withbaseline[!str_detect(rownames(metabo_fecal_withbaseline),"(PRI)|(SV3)"),]
+
+
+fecal_metabolites_DASH_list <- 
+  bplapply(fecal_metabolites,
+           function(met){
+             log_value = metabo_fecal_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=fecal_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("DASH diet vs Comparison diet" = c(-0.5,-0.5,0.5,0.5)
+                        )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "DASHvComp" = temp_mean_sum[1,2],
+               "t" = temp_mean_sum[1,5],
+               "lb" = temp_mean_sum[1,7],
+               "ub" = temp_mean_sum[1,8],
+               "pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+fecal_metabolites_DASH_df <- bind_rows(fecal_metabolites_DASH_list)
+
+fecal_metabolites_DASH_df$p.adj <- 
+  p.adjust(fecal_metabolites_DASH_df$pval,
+           method="BH")
+
+fecal_metabolites_DASH_df_withanno <-
+  merge(fecal_metabolites_DASH_df,
+        fecal_metabo_anno,
+        by.x='metabo_id',
+        by.y= "CHEM_ID", all.x=T) %>% arrange(desc(abs(DASHvComp)))
+
+
+register(MulticoreParam(detectCores() - 1))
+
+fecal_metabolites_sodium_list <- 
+  bplapply(fecal_metabolites,
+           function(met){
+             log_value = metabo_fecal_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=fecal_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("Low sodium vs High sodium" = c(-0.5,0.5,-0.5,0.5)
+                                    )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "lowvhigh" = temp_mean_sum[1,2],
+               "t" = temp_mean_sum[1,5],
+               "lb" = temp_mean_sum[1,7],
+               "ub" = temp_mean_sum[1,8],
+               "pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+fecal_metabolites_sodium_df <- bind_rows(fecal_metabolites_sodium_list)
+
+fecal_metabolites_sodium_df$p.adj <- 
+  p.adjust(fecal_metabolites_sodium_df$pval,
+           method="BH")
+
+fecal_metabolites_sodium_df_withanno <-
+  merge(fecal_metabolites_sodium_df,
+        fecal_metabo_anno,
+        by.x='metabo_id',
+        by.y= "CHEM_ID", all.x=T) %>% arrange(desc(abs(lowvhigh)))
+
+
+write.table(fecal_metabolites_DASH_df_withanno,
+            "../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+
+write.table(fecal_metabolites_sodium_df_withanno,
+            "../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+
+
+```
+
+
+```{r fecal interaction, include=T}
+
+
+register(MulticoreParam(detectCores() - 1))
+
+
+fecal_metabolites_DASH_interaction_list <- 
+  bplapply(fecal_metabolites,
+           function(met){
+             log_value = metabo_fecal_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=fecal_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("DASH diet vs Comparison diet" = c(1,-1,-1,1)
+                        )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "interact_pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+fecal_metabolites_DASH_interaction_df <- bind_rows(fecal_metabolites_DASH_interaction_list)
+
+fecal_metabolites_DASH_interaction_df$p.adj <- 
+  p.adjust(fecal_metabolites_DASH_interaction_df$interact_pval,
+           method="BH")
+
+```
+
+
+
+
+```{r univariate raw metabolomics data plasma, include=T}
+
+
+register(MulticoreParam(detectCores() - 1))
+
+## all plasma metabolites
+plasma_metabolites <- colnames(metabo_plasma_withbaseline)
+
+metabo_plasma_nobaseline <-
+  metabo_plasma_withbaseline[!str_detect(rownames(metabo_plasma_withbaseline),"(PRI)|(SV3)"),]
+
+
+plasma_metabolites_DASH_list <- 
+  bplapply(plasma_metabolites,
+           function(met){
+             log_value = metabo_plasma_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=plasma_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("DASH diet vs Comparison diet" = c(-0.5,-0.5,0.5,0.5)
+                        )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "DASHvComp" = temp_mean_sum[1,2],
+               "t" = temp_mean_sum[1,5],
+               "lb" = temp_mean_sum[1,7],
+               "ub" = temp_mean_sum[1,8],
+               "pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+plasma_metabolites_DASH_df <- bind_rows(plasma_metabolites_DASH_list)
+
+plasma_metabolites_DASH_df$p.adj <- 
+  p.adjust(plasma_metabolites_DASH_df$pval,
+           method="BH")
+
+plasma_metabolites_DASH_df_withanno <-
+  merge(plasma_metabolites_DASH_df,
+        plasma_metabo_anno,
+        by.x='metabo_id',
+        by.y= "CHEM_ID", all.x=T) %>% arrange(desc(abs(DASHvComp)))
+
+
+register(MulticoreParam(detectCores() - 1))
+
+plasma_metabolites_sodium_list <- 
+  bplapply(plasma_metabolites,
+           function(met){
+             log_value = metabo_plasma_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=plasma_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("Low sodium vs High sodium" = c(-0.5,0.5,-0.5,0.5)
+                                    )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "lowvhigh" = temp_mean_sum[1,2],
+               "t" = temp_mean_sum[1,5],
+               "lb" = temp_mean_sum[1,7],
+               "ub" = temp_mean_sum[1,8],
+               "pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+plasma_metabolites_sodium_df <- bind_rows(plasma_metabolites_sodium_list)
+
+plasma_metabolites_sodium_df$p.adj <- 
+  p.adjust(plasma_metabolites_sodium_df$pval,
+           method="BH")
+
+plasma_metabolites_sodium_df_withanno <-
+  merge(plasma_metabolites_sodium_df,
+        plasma_metabo_anno,
+        by.x='metabo_id',
+        by.y= "CHEM_ID", all.x=T) %>% arrange(desc(abs(lowvhigh)))
+
+
+write.table(plasma_metabolites_DASH_df_withanno,
+            "../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+
+write.table(plasma_metabolites_sodium_df_withanno,
+            "../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+
+
+```
+
+
+```{r plasma interaction, include=T}
+
+
+register(MulticoreParam(detectCores() - 1))
+
+
+plasma_metabolites_DASH_interaction_list <- 
+  bplapply(plasma_metabolites,
+           function(met){
+             log_value = metabo_plasma_nobaseline[,met]
+             ## winsorizing
+             upper_cap = quantile(log_value,0.99)
+             lower_cap = quantile(log_value,0.01)
+             
+             log_value_winsorizing = case_when(log_value < upper_cap &
+                                               log_value > lower_cap ~ log_value,
+                                               log_value >= upper_cap ~ upper_cap,
+                                               log_value <= lower_cap ~ lower_cap)
+             temp_model <- 
+               lmer(data=plasma_metabo_diet %>% filter(diet != "baseline"),
+                    log_value_winsorizing ~ diet + visit + (1|pptid),
+                    REML=FALSE,
+                    control=lmerControl(optimizer="bobyqa")
+                    )
+             temp_marginalmeans <- emmeans(temp_model, ~ diet,
+                                           lmer.df ="satterthwaite")
+             
+             temp_mean_sum <- summary(
+               contrast(temp_marginalmeans,
+                        method=list("DASH diet vs Comparison diet" = c(1,-1,-1,1)
+                        )
+                        )
+               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
+                            ub = estimate + qt(0.975, df=df)*SE) 
+             
+             data.frame(
+               metabo_id = met,
+               "interact_pval" = temp_mean_sum[1,6]
+              )
+             }
+           )
+
+plasma_metabolites_DASH_interaction_df <- bind_rows(plasma_metabolites_DASH_interaction_list)
+
+plasma_metabolites_DASH_interaction_df$p.adj <- 
+  p.adjust(plasma_metabolites_DASH_interaction_df$interact_pval,
+           method="BH")
+
+```
+
+
+```{r overlapping significant, include=T}
+
+overlapping_sig <- 
+  intersect(plasma_metabolites_DASH_df %>% pull('metabo_id'),
+            fecal_metabolites_DASH_df %>% pull('metabo_id'))
+
+overlapping_sig_df <-
+  merge(
+    plasma_metabolites_DASH_df_withanno %>% filter(metabo_id %in% overlapping_sig) %>%
+      dplyr::select(metabo_id, DASHvComp,t, pval, p.adj,SUPER_PATHWAY, SUB_PATHWAY, PLOT_NAME,
+                    LIPID.SPECIES.LEVEL:LIPID.SN.POSITION.LEVEL) %>%
+      rename(DASHvComp_plasma = DASHvComp,
+             t_plasma = t,
+             pval_plasma=pval,
+             padj_plasma=p.adj),
+    fecal_metabolites_DASH_df_withanno %>% filter(metabo_id %in% overlapping_sig) %>%
+      dplyr::select(metabo_id, DASHvComp,t,pval, p.adj,) %>%
+      rename(DASHvComp_fecal = DASHvComp,
+             t_fecal = t,
+             pval_fecal=pval,
+             padj_fecal=p.adj),
+    by="metabo_id"
+    ) %>% relocate(c(DASHvComp_fecal, t_fecal,pval_fecal,padj_fecal),.after=5) %>%
+    arrange(SUPER_PATHWAY, SUB_PATHWAY)
+    
+write.table(overlapping_sig_df,
+            "../intermediate/metabolomics/included/paper/overlapping_sig_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+
+
+
+```
+
+
+
+## Prepare pathway data
+```{r prepare pathway data, include=T}
+
+
+
+fecal_pathway_data <-
+  fecal_metabolites_DASH_df_withanno %>%
+  filter(SUB_PATHWAY != "") %>%
+  dplyr::select(SUB_PATHWAY, metabo_id) %>%
+  setNames(c("term", "gene")) %>% as.data.frame()
+
+
+plasma_pathway_data <-
+  plasma_metabolites_DASH_df_withanno %>%
+  filter(SUB_PATHWAY != "") %>%
+  dplyr::select(SUB_PATHWAY, metabo_id) %>%
+  setNames(c("term", "gene")) %>% as.data.frame()
+
+
+```
+
+
+
+## GSEA
+```{r GSEA - fecal - DASH, include=T}
+
+fecal_DASH_ranked_metabo <-
+  fecal_metabolites_DASH_df_withanno %>%
+  filter(SUB_PATHWAY != "") %>%
+  arrange(desc(t)) %>%
+  dplyr::select(t, metabo_id) %>%
+  { setNames(.$t, .$metabo_id) }
+
+
+fecal_DASH_GSEA <- GSEA(
+  geneList = fecal_DASH_ranked_metabo,
+  TERM2GENE = fecal_pathway_data,
+  pvalueCutoff = 1,
+  minGSSize = 10,
+  eps=0,
+  pAdjustMethod = "BH",
+  seed = TRUE,
+  nPermSimple=10000
+)
+
+fecal_DASH_GSEA_res <- fecal_DASH_GSEA@result
+
+fecal_DASH_GSEA_res_withmajor <-
+  merge(fecal_DASH_GSEA_res,
+        fecal_metabolites_DASH_df_withanno %>%
+          filter(SUB_PATHWAY != "") %>%
+          dplyr::select(SUPER_PATHWAY, SUB_PATHWAY)%>% 
+          distinct(),
+          by.x='ID', by.y='SUB_PATHWAY', all.x=T)
+
+
+write.table(fecal_DASH_GSEA_res_withmajor,
+            "../intermediate/metabolomics/included/paper/fecal_DASH_GSEA_res.tsv",
+            sep="\t", row.names=F, quote=F)
+
+
+```
+
+
+```{r GSEA - fecal - sodium, include=T}
+
+fecal_sodium_ranked_metabo <-
+  fecal_metabolites_sodium_df_withanno  %>%
+  filter(SUB_PATHWAY != "") %>%
+  arrange(desc(t)) %>%
+  dplyr::select(t, metabo_id) %>%
+  { setNames(.$t, .$metabo_id) }
+
+
+fecal_sodium_GSEA <- GSEA(
+  geneList = fecal_sodium_ranked_metabo,
+  TERM2GENE = fecal_pathway_data,
+  pvalueCutoff = 1,
+  minGSSize = 10,
+  eps=0,
+  pAdjustMethod = "BH",
+  seed = TRUE,
+  nPermSimple=10000
+)
+
+fecal_sodium_GSEA_res <- fecal_sodium_GSEA@result
+
+
+fecal_sodium_GSEA_res_withmajor <-
+  merge(fecal_sodium_GSEA_res,
+        fecal_metabolites_sodium_df_withanno %>%
+          filter(SUB_PATHWAY != "") %>%
+          dplyr::select(SUPER_PATHWAY, SUB_PATHWAY)%>% 
+          distinct(),
+          by.x='ID', by.y='SUB_PATHWAY', all.x=T)
+
+write.table(fecal_sodium_GSEA_res_withmajor,
+            "../intermediate/metabolomics/included/paper/fecal_sodium_GSEA_res.tsv",
+            sep="\t", row.names=F, quote=F)
+
+```
+
+
+```{r GSEA - plasma - DASH, include=T}
+
+plasma_DASH_ranked_metabo <-
+  plasma_metabolites_DASH_df_withanno %>%
+  filter(SUB_PATHWAY != "") %>%
+  arrange(desc(t)) %>%
+  dplyr::select(t, metabo_id) %>%
+  { setNames(.$t, .$metabo_id) }
+
+
+plasma_DASH_GSEA <- GSEA(
+  geneList = plasma_DASH_ranked_metabo,
+  TERM2GENE = plasma_pathway_data,
+  pvalueCutoff = 1,
+  minGSSize = 10,
+  eps=0,
+  pAdjustMethod = "BH",
+  seed = TRUE,
+  nPermSimple=10000
+)
+
+plasma_DASH_GSEA_res <- plasma_DASH_GSEA@result
+
+
+plasma_DASH_GSEA_res_withmajor <-
+  merge(plasma_DASH_GSEA_res,
+        plasma_metabolites_DASH_df_withanno %>%
+          filter(SUB_PATHWAY != "") %>%
+          dplyr::select(SUPER_PATHWAY, SUB_PATHWAY)%>% 
+          distinct(),
+          by.x='ID', by.y='SUB_PATHWAY', all.x=T)
+
+write.table(plasma_DASH_GSEA_res_withmajor,
+            "../intermediate/metabolomics/included/paper/plasma_DASH_GSEA_res.tsv",
+            sep="\t", row.names=F, quote=F)
+
+
+```
+
+```{r GSEA - plasma - sodium, include=T}
+
+plasma_sodium_ranked_metabo <-
+  plasma_metabolites_sodium_df_withanno %>%
+  filter(SUB_PATHWAY != "") %>%
+  arrange(desc(t)) %>%
+  dplyr::select(t, metabo_id) %>%
+  { setNames(.$t, .$metabo_id) }
+
+
+plasma_sodium_GSEA <- GSEA(
+  geneList = plasma_sodium_ranked_metabo,
+  TERM2GENE = plasma_pathway_data,
+  pvalueCutoff = 1,
+  minGSSize = 10,
+  eps=0,
+  pAdjustMethod = "BH",
+  seed = TRUE,
+  nPermSimple=10000
+)
+
+plasma_sodium_GSEA_res <- plasma_sodium_GSEA@result
+
+
+plasma_sodium_GSEA_res_withmajor <-
+  merge(plasma_sodium_GSEA_res,
+        plasma_metabolites_sodium_df_withanno %>%
+          filter(SUB_PATHWAY != "") %>%
+          dplyr::select(SUPER_PATHWAY, SUB_PATHWAY)%>% 
+          distinct(),
+          by.x='ID', by.y='SUB_PATHWAY', all.x=T)
+
+write.table(plasma_sodium_GSEA_res_withmajor,
+            "../intermediate/metabolomics/included/paper/plasma_sodium_GSEA_res.tsv",
+            sep="\t", row.names=F, quote=F)
+
+```
+
+
+
+

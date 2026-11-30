@@ -1,0 +1,27 @@
+# Restricted external study data and generated artifacts
+/data/*
+/intermediate/*
+/results/*
+/figures/*
+
+# R, Python and notebook execution artifacts
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj.user
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+.env
+.env.*
+
+# Author-only path reports and private environment captures
+/required_inputs_for_author.csv
+/private_snapshots/
+/environment_snapshots/
+/environment/private_snapshots/
+
+# Do not globally ignore *.csv, *.tsv, or *.png: public resources may use them.
+# Notebook-embedded outputs cannot be hidden by .gitignore.
