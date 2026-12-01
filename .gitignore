@@ -2,7 +2,6 @@
 /data/*
 /intermediate/*
 /results/*
-/figures/*
 
 # R, Python and notebook execution artifacts
 .Rhistory

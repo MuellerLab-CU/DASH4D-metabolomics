@@ -1,0 +1,6 @@
+Python version: 3.10.18 | packaged by conda-forge | (main, Jun  4 2025, 14:46:00) [Clang 18.1.8 ]
+Platform: macOS-26.7.3-arm64-arm-64bit
+Notebook kernel: meta_org
+Package versions were inspected from this running interpreter.
+Modules classified as stdlib/local are not separate distributions.
+Unresolved import sources: none

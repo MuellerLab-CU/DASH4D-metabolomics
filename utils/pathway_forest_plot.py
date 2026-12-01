@@ -8,7 +8,7 @@ from matplotlib.lines import Line2D
 from statsmodels.stats.multitest import multipletests
 
 matplotlib.rcParams["pdf.fonttype"] = 42
-matplotlib.rcParams["ps.fonttype"]  = 42
+matplotlib.rcParams["ps.fonttype"] = 42
 
 VALID_METHODS = ("bonferroni", "bh", "qvalue", "holm")
 
@@ -17,13 +17,13 @@ _METHOD_ORDER = ["bonferroni", "holm", "bh", "qvalue"]
 
 # Per-method: statsmodels key, display label, color, marker
 _METHOD_META = {
-    "bonferroni": ("bonferroni", "Bonferroni", "#C0392B", "o"),  # red diamond
-    "holm":       ("holm",       "Holm",       "#8E44AD", "o"),  # purple diamond
-    "bh":         ("fdr_bh",     "BH",         "#E67E22", "o"),  # orange square
-    "qvalue":     ("fdr_bh",     "q-value",    "#D4AC0D", "o"),  # gold square
+    "bonferroni": ("bonferroni", "Bonferroni", "#C0392B", "o"), # red diamond
+    "holm":       ("holm", "Holm", "#8E44AD", "o"), # purple diamond
+    "bh":         ("fdr_bh", "BH", "#E67E22", "o"), # orange square
+    "qvalue":     ("fdr_bh", "q-value", "#D4AC0D", "o"), # gold square
 
 }
-_NONSIG_COLOR  = "#BDC3C7"   # light grey — muted, clearly non-significant
+_NONSIG_COLOR = "#BDC3C7"  # light grey — muted, clearly non-significant
 _NONSIG_MARKER = "o"
 
 
@@ -51,10 +51,10 @@ def _scale_figure(n: int) -> tuple:
 
 
 def classify_pval(
-    df:           pd.DataFrame,
-    p_col:              str         = "p_value",
-    correction_method:  object      = None,     # str or list of str; None = nominal only
-    sig_threshold:      float       = 0.05,
+    df: pd.DataFrame,
+    p_col: str = "p_value",
+    correction_method: object = None, # str or list of str; None = nominal only
+    sig_threshold: float = 0.05,
 ) -> pd.DataFrame:
     """
     Generate p value categories
@@ -65,11 +65,11 @@ def classify_pval(
     p_col              : Raw p-value column
     correction_method  : One method string or list of methods in any order.
                          Accepted: "bonferroni", "bh", "qvalue", "holm"
-                         Each method gets its own significance tier; metabolites
+                         Each method receives a significance tier;
                          are assigned to the most stringent tier they pass.
                          Raw p < threshold is always shown as a baseline
                          "Nominal" tier regardless of which methods are chosen.
-    sig_threshold      : Significance threshold applied to all methods (default 0.05)
+    sig_threshold      : Threshold for all methods (default 0.05)
 
 
     """
@@ -99,10 +99,11 @@ def classify_pval(
     adj_cols = {}
     for m in methods_ordered:
         sm_key, _, _, _ = _METHOD_META[m]
-        if sm_key is None:              # "pvalue" — no correction
+        if sm_key is None:  # "pvalue" — no correction
             df[f"_p_{m}"] = pvals
         else:
-            _, p_adj, _, _ = multipletests(pvals, alpha=sig_threshold, method=sm_key)
+            _, p_adj, _, _ = multipletests(pvals, alpha=sig_threshold,
+                method=sm_key)
             df[f"_p_{m}"] = p_adj
         adj_cols[m] = f"_p_{m}"
 
@@ -118,41 +119,42 @@ def classify_pval(
 
     df["sig_category"] = df.apply(_cat, axis=1)
     return df
-    
+
 
 def plot_pathway_forest(
-    pathway_name:       str,
-    nes:                float,
-    enrichment_p:       float,
-    gsea_df:            pd.DataFrame,
-    assoc_df:           pd.DataFrame,
-    id_col:             str         = "hmdb",
-    name_col:           str         = "metabolite_name",
-    pe_col:             str         = "pe",
-    lb_col:             str         = "lb",
-    ub_col:             str         = "ub",
-    p_col:              str         = "p_value",
-    correction_method:  object      = None,     # str or list of str; None = nominal only
-    sig_threshold:      float       = 0.05,
-    sep:                str         = "/",
-    out_dir:            str         = "figures",
-    out_filename:       str         = None,
-    fmt:                object      = "png",    # str or list of str
-    dpi:                int         = 300,
-    xlim:               tuple       = None,
-    xticks:             list        = None,      # custom tick positions, e.g. [-1.75, -1, -0.5, 0, 0.5, 1]
-    xticklabels:        list        = None,      # custom labels matching xticks, e.g. ["1/16", "1/2", "1", "2"]
-    null_line:          float       = 0.0,       # x position of null reference line; None to hide
-    xlabel:             str         = "Effect Estimate (95% CI)",
-    font_scale:         float       = 1.0,      # multiplier for all font sizes
-    comparator:         str         = None,     # e.g. "DASH vs Control"
-    specimen:           str         = None,     # e.g. "Plasma"
-    pathway_map:        dict        = None,     # {pathway_name: major_pathway}
-    pathway_col:        str         = None,     # column in assoc_df with pathway name; used when enriched_only=False
-    enriched_only:      bool        = False,    # True = leading-edge only; False = all metabolites in pathway
-    title:              str         = None,     # overrides the auto-built title line entirely
-    subtitle:           str         = None,     # overrides the auto-built subtitle line entirely
-    show:               bool        = True,
+    pathway_name: str,
+    nes: float,
+    enrichment_p: float,
+    gsea_df: pd.DataFrame,
+    assoc_df: pd.DataFrame,
+    id_col: str = "hmdb",
+    name_col: str = "metabolite_name",
+    pe_col: str = "pe",
+    lb_col: str = "lb",
+    ub_col: str = "ub",
+    p_col: str = "p_value",
+    correction_method: object = None, # str or list of str; None = nominal only
+    sig_threshold: float = 0.05,
+    sep: str = "/",
+    out_dir: str = "figures",
+    out_filename: str = None,
+    fmt: object = "png", # str or list of str
+    dpi: int = 300,
+    xlim: tuple = None,
+    xticks: list = None,
+    xticklabels: list = None,
+    null_line: float = 0.0, # x position of null reference line; None to hide
+    xlabel: str = "Effect Estimate (95% CI)",
+    font_scale: float = 1.0, # multiplier for all font sizes
+    comparator: str = None, # e.g. "DASH vs Control"
+    specimen: str = None, # e.g. "Plasma"
+    pathway_map: dict = None, # {pathway_name: major_pathway}
+    pathway_col: str = None,
+    enriched_only: bool = False,
+    title: str = None, # overrides the auto-built title line entirely
+    subtitle: str = None, # overrides the auto-built subtitle line entirely
+    show: bool = True,
+    return_full_paths: bool = False,
 ) -> list:
     """
     Forest plot for all metabolites in a GSEA-enriched pathway.
@@ -172,47 +174,50 @@ def plot_pathway_forest(
     p_col              : Raw p-value column
     correction_method  : One method string or list of methods in any order.
                          Accepted: "bonferroni", "bh", "qvalue", "holm"
-                         Each method gets its own significance tier; metabolites
+                         Each method receives a significance tier;
                          are assigned to the most stringent tier they pass.
                          Raw p < threshold is always shown as a baseline
                          "Nominal" tier regardless of which methods are chosen.
-    sig_threshold      : Significance threshold applied to all methods (default 0.05)
+    sig_threshold      : Threshold for all methods (default 0.05)
     sep                : Separator in core_enrichment column (default '/')
     out_dir            : Output directory
-    out_filename       : Output filename without extension (auto-generated if None)
-    fmt                : File format string or list e.g. "png" or ["png", "pdf"]
+    out_filename       : Output stem (generated when None)
+    fmt                : File format, e.g. "png" or ["png", "pdf"]
     dpi                : Resolution (default 300)
     xlim               : Custom x-axis limits e.g. (-0.5, 0.5)
-    xticks             : Custom x-axis tick positions e.g. [-1.75, -1, 0, 1]. If
+    xticks             : Custom x-axis tick positions. If
                          provided without xticklabels, ticks are drawn at these
                          positions with their own numeric values as labels.
     xticklabels        : Custom x-axis tick labels e.g. ["1/16", "1", "16"].
-                         Must match xticks in length and order if both are given;
+                         Match xticks in length and order when supplied;
                          ignored if xticks is None.
-    null_line          : X position of vertical reference line (default 0.0); pass None to hide
+    null_line          : Null-line x position; None hides the line
     xlabel             : X-axis label
     font_scale         : Multiplier applied to all font sizes (default 1.0)
     comparator         : Appended to title line e.g. "DASH vs Control"
     specimen           : Shown in subtitle e.g. "Plasma"
     pathway_map        : Dict mapping pathway_name -> major pathway name,
-                         used to build title as "Major Pathway - Pathway - Comparator"
-    pathway_col        : Column in assoc_df containing pathway names. When enriched_only=False
-                         and pathway_col is provided, plots ALL metabolites in the pathway
-                         (not just the leading edge). If None, falls back to core_enrichment IDs.
-    enriched_only      : True  = leading-edge metabolites only (from core_enrichment)
-                         False = all metabolites in the pathway (requires pathway_col)
-    title              : Overrides the auto-built title line entirely (bold, top line)
+                         for the pathway title
+    pathway_col        : Pathway-name column in assoc_df.
+                         and pathway_col is provided, plots all metabolites
+                         in the pathway. Otherwise, uses core_enrichment IDs.
+    enriched_only      : True selects core_enrichment metabolites;
+                         False selects the full pathway when available
+    title              : Custom main title (bold, top line)
                          when provided. None (default) keeps the auto-built
                          "[Major Pathway - ] Pathway [ - Comparator]" line.
-    subtitle           : Overrides the auto-built subtitle line entirely (muted,
+    subtitle           : Custom subtitle line (muted,
                          second line) when provided. None (default) keeps the
-                         auto-built "NES = ... | Enrichment p = ... [ | Specimen]"
+                         default NES and enrichment-p summary
                          line.
     show               : Display inline in Jupyter (default True)
+    return_full_paths  : Return full paths rather than just filenames.
+                         Default False returns filenames only.
 
     Returns
     -------
-    list : Paths to all saved figures
+    list : Saved figure filenames by default (no local directory names).
+           Full paths only if return_full_paths=True.
     """
 
     # --- Normalise inputs ----------------------------------------------------
@@ -222,7 +227,7 @@ def plot_pathway_forest(
         methods = [correction_method]
     else:
         methods = list(correction_method)
-    fmts    = [fmt] if isinstance(fmt, str) else list(fmt)
+    fmts = [fmt] if isinstance(fmt, str) else list(fmt)
 
     for m in methods:
         if m.lower() not in VALID_METHODS:
@@ -237,7 +242,8 @@ def plot_pathway_forest(
 
 
     # --- 1. Find pathway -----------------------------------------------------
-    pw_row = gsea_df[gsea_df["Description"].str.strip() == pathway_name.strip()]
+    pw_row = gsea_df[
+        gsea_df["Description"].str.strip() == pathway_name.strip()]
     if pw_row.empty:
         pw_row = gsea_df[
             gsea_df["Description"].str.lower().str.contains(
@@ -249,12 +255,14 @@ def plot_pathway_forest(
     # --- 2. Parse metabolite IDs ---------------------------------------------
     met_ids = _parse_metabolites(pw_row, sep=sep)
     if not met_ids:
-        raise ValueError(f"No metabolites in core_enrichment for '{pathway_name}'.")
+        raise ValueError(
+            f"No metabolites in core_enrichment for '{pathway_name}'.")
 
     # --- 3. Subset, order & classify -----------------------------------------
     plot_df = assoc_df[assoc_df[id_col].isin(met_ids)].copy()
-    ascending = nes < 0   # NES < 0: most negative at top; NES > 0: most positive at top
-    plot_df = plot_df.sort_values(pe_col, ascending=ascending).reset_index(drop=True)
+    ascending = nes < 0  # Reverse sorting for negative enrichment.
+    plot_df = plot_df.sort_values(pe_col,
+        ascending=ascending).reset_index(drop=True)
 
     if enriched_only:
         # Leading-edge only: restrict to core_enrichment IDs
@@ -264,39 +272,41 @@ def plot_pathway_forest(
         plot_df = assoc_df[
             assoc_df[pathway_col].str.strip() == pathway_name.strip()
         ].copy()
-        # Re-apply ordering based on core_enrichment (leading edge first, rest after)
-        in_core  = plot_df[plot_df[id_col].isin(met_ids)].copy()
+        # Re-apply ordering based on core_enrichment (leading edge first, rest
+        # after)
+        in_core = plot_df[plot_df[id_col].isin(met_ids)].copy()
         out_core = plot_df[~plot_df[id_col].isin(met_ids)].copy()
-        plot_df = pd.concat([in_core, out_core]).sort_values(pe_col, ascending=ascending).reset_index(drop=True)
+        plot_df = pd.concat([in_core, out_core]).sort_values(pe_col,
+            ascending=ascending).reset_index(drop=True)
 
     if plot_df.empty:
         raise ValueError(
-            f"None of the {len(met_ids)} pathway metabolites matched in assoc_df "
-            f"using id_col='{id_col}'."
+            f"None of the {len(met_ids)} pathway metabolites matched in "
+            f"assoc_df using id_col='{id_col}'."
         )
 
     n = len(plot_df)
 
     # --- 4. Scaling & fonts --------------------------------------------------
     fig_h, base_fs, msize, lpad, wrap_w = _scale_figure(n)
-    fs        = base_fs * font_scale          # body
-    fs_title  = (base_fs + 3) * font_scale    # pathway name
-    fs_sub    = base_fs * font_scale          # subtitle
-    fs_annot  = (base_fs - 1) * font_scale    # n= annotation
+    fs = base_fs * font_scale  # body
+    fs_title = (base_fs + 3) * font_scale  # pathway name
+    fs_sub = base_fs * font_scale  # subtitle
+    fs_annot = (base_fs - 1) * font_scale  # n= annotation
     fs_legend = (base_fs - 0.5) * font_scale  # legend
-    fs_axis   = (base_fs + 1) * font_scale    # axis label
+    fs_axis = (base_fs + 1) * font_scale  # axis label
 
     # --- 5. Build colour/marker lookup from active methods -------------------
     # category label → (color, marker)
     cat_style = {
         "Not significant":              (_NONSIG_COLOR, _NONSIG_MARKER),
-        f"Nominal < {sig_threshold}":   ("#2980B9",     "o"),   # blue triangle
+        f"Nominal < {sig_threshold}":   ("#2980B9", "o"), # blue triangle
     }
     for m in methods_ordered:
         _, label, color, marker = _METHOD_META[m]
         cat_style[f"{label} < {sig_threshold}"] = (color, marker)
 
-    C_REF  = "#2C3E50"
+    C_REF = "#2C3E50"
     C_GRID = "#EAECEE"
 
     # --- 6. Draw -------------------------------------------------------------
@@ -306,37 +316,38 @@ def plot_pathway_forest(
     y_pos = np.arange(n - 1, -1, -1)
 
     for i, (_, row) in enumerate(plot_df.iterrows()):
-        y      = y_pos[i]
-        pe     = row[pe_col]
-        lb     = row[lb_col]
-        ub     = row[ub_col]
-        cat    = row.get("sig_category", "Not significant")
+        y = y_pos[i]
+        pe = row[pe_col]
+        lb = row[lb_col]
+        ub = row[ub_col]
+        cat = row.get("sig_category", "Not significant")
         color, marker = cat_style.get(cat, (_NONSIG_COLOR, _NONSIG_MARKER))
         is_sig = cat != "Not significant"
 
         # CI bar — full opacity for significant, very muted for non-significant
-        ci_alpha  = 0.75 if is_sig else 0.25
-        ci_lw     = 1.8  if is_sig else 1.0
+        ci_alpha = 0.75 if is_sig else 0.25
+        ci_lw = 1.8  if is_sig else 1.0
         ax.hlines(y, lb, ub, colors=color, linewidth=ci_lw,
-                  zorder=2, alpha=ci_alpha)
+            zorder=2, alpha=ci_alpha)
         cap_h = 0.18
         ax.vlines([lb, ub], y - cap_h, y + cap_h,
-                  colors=color, linewidth=ci_lw * 0.7,
-                  zorder=2, alpha=ci_alpha)
+            colors=color, linewidth=ci_lw * 0.7,
+            zorder=2, alpha=ci_alpha)
 
         # Point estimate — larger & full opacity for significant
         pt_size = msize * (1.3 if is_sig else 0.7)
         ax.scatter(pe, y, color=color, s=pt_size, zorder=3,
-                   marker=marker,
-                   edgecolors=C_REF if is_sig else "none",
-                   linewidths=0.6 if is_sig else 0)
+            marker=marker,
+            edgecolors=C_REF if is_sig else "none",
+            linewidths=0.6 if is_sig else 0)
 
     if null_line is not None:
-        ax.axvline(null_line, color=C_REF, linewidth=0.9, linestyle="--", alpha=0.5, zorder=1)
+        ax.axvline(null_line, color=C_REF, linewidth=0.9, linestyle="--",
+            alpha=0.5, zorder=1)
 
     # Y labels
     labels = [_wrap(str(row[name_col]), width=wrap_w)
-              for _, row in plot_df.iterrows()]
+        for _, row in plot_df.iterrows()]
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels, fontsize=fs, va="center")
     for tick in ax.get_yticklabels():
@@ -368,7 +379,7 @@ def plot_pathway_forest(
 
     # Title
     direction = "↑" if nes > 0 else "↓"
-    p_str     = f"{enrichment_p:.2e}" if enrichment_p < 0.001 \
+    p_str = f"{enrichment_p:.2e}" if enrichment_p < 0.001 \
                 else f"{enrichment_p:.3f}"
 
     # Build main title line: [Major Pathway - ] Pathway [ - Comparator]
@@ -388,22 +399,23 @@ def plot_pathway_forest(
     if subtitle is not None:
         subtitle_line = subtitle
     else:
-        subtitle_parts = [f"NES = {nes:+.2f} {direction}", f"Enrichment p = {p_str}"]
+        subtitle_parts = [f"NES = {nes:+.2f} {direction}",
+            f"Enrichment p = {p_str}"]
         if specimen:
             subtitle_parts.append(specimen)
         subtitle_line = "   |   ".join(subtitle_parts)
 
     # Title: main bold line + muted subtitle, stacked with point offsets
     ax.annotate(title_line,
-                xy=(0, 1), xycoords="axes fraction",
-                xytext=(0, 22), textcoords="offset points",
-                fontsize=fs_title, fontweight="bold",
-                color=C_REF, va="bottom", ha="left")
+        xy=(0, 1), xycoords="axes fraction",
+        xytext=(0, 22), textcoords="offset points",
+        fontsize=fs_title, fontweight="bold",
+        color=C_REF, va="bottom", ha="left")
     ax.annotate(subtitle_line,
-                xy=(0, 1), xycoords="axes fraction",
-                xytext=(0, 4), textcoords="offset points",
-                fontsize=fs_sub, fontweight="normal",
-                color="#7F8C8D", va="bottom", ha="left")
+        xy=(0, 1), xycoords="axes fraction",
+        xytext=(0, 4), textcoords="offset points",
+        fontsize=fs_sub, fontweight="normal",
+        color="#7F8C8D", va="bottom", ha="left")
 
 
     # Legend — only categories present in data, in stringency order
@@ -414,24 +426,24 @@ def plot_pathway_forest(
     ] + [f"Nominal < {sig_threshold}", "Not significant"]
     seen = set()
     ordered_cats = [c for c in ordered_cats
-                    if c in present and not (c in seen or seen.add(c))]
+        if c in present and not (c in seen or seen.add(c))]
 
     legend_elements = [
         Line2D([0], [0],
-               marker=cat_style[c][1], color="w",
-               markerfacecolor=cat_style[c][0],
-               markeredgecolor=C_REF if c != "Not significant" else "none",
-               markeredgewidth=0.6,
-               markersize=7 * font_scale, label=c)
+            marker=cat_style[c][1], color="w",
+            markerfacecolor=cat_style[c][0],
+            markeredgecolor=C_REF if c != "Not significant" else "none",
+            markeredgewidth=0.6,
+            markersize=7 * font_scale, label=c)
         for c in ordered_cats
     ]
     ax.legend(handles=legend_elements, fontsize=fs_legend,
-              frameon=True, fancybox=False,
-              edgecolor="#BDC3C7", facecolor="white",
-              loc="upper center", bbox_to_anchor=(0.5, -0.08),
-              ncol=len(ordered_cats),
-              borderpad=0.8, handletextpad=0.6,
-              columnspacing=1.8, labelspacing=0.5)
+        frameon=True, fancybox=False,
+        edgecolor="#BDC3C7", facecolor="white",
+        loc="upper center", bbox_to_anchor=(0.5, -0.08),
+        ncol=len(ordered_cats),
+        borderpad=0.8, handletextpad=0.6,
+        columnspacing=1.8, labelspacing=0.5)
 
     # --- 7. Save -------------------------------------------------------------
     os.makedirs(out_dir, exist_ok=True)
@@ -445,42 +457,51 @@ def plot_pathway_forest(
         plt.tight_layout(rect=[0, 0.06, 1, 1])
         fig.savefig(out_path, dpi=dpi, bbox_inches="tight", facecolor="white")
         out_paths.append(out_path)
-        print(f"Saved: {out_path}")
+        print(f"Saved: {os.path.basename(out_path)}")
 
     if show:
         plt.show()
     else:
         plt.close(fig)
 
-    return out_paths
+    return out_paths if return_full_paths else [
+        os.path.basename(p) for p in out_paths]
 
 
 def plot_all_significant_pathways(
-    gsea_df:        pd.DataFrame,
-    assoc_df:       pd.DataFrame,
-    padj_col:       str   = "p.adjust",
+    gsea_df: pd.DataFrame,
+    assoc_df: pd.DataFrame,
+    padj_col: str = "p.adjust",
     padj_threshold: float = 0.05,
     **kwargs
 ) -> list:
     """
     Plot forest plots for all significant pathways in a GSEA result DataFrame.
     All kwargs are passed through to plot_pathway_forest().
-    Returns flat list of all saved file paths.
+    Returns saved filenames by default; pass return_full_paths=True to opt in
+    to full file paths (which may expose local directories).
     """
     sig = gsea_df[gsea_df[padj_col] < padj_threshold].copy()
-    print(f"Plotting {len(sig)} significant pathways (FDR < {padj_threshold})...")
+    print(
+        f"Plotting {len(sig)} significant pathways "
+        f"(FDR < {padj_threshold})..."
+    )
     paths = []
     for _, row in sig.iterrows():
         try:
             p = plot_pathway_forest(
                 pathway_name = row["Description"],
-                nes          = row["NES"],
+                nes = row["NES"],
                 enrichment_p = row[padj_col],
-                gsea_df      = gsea_df,
-                assoc_df     = assoc_df,
+                gsea_df = gsea_df,
+                assoc_df = assoc_df,
                 **kwargs
             )
             paths.extend(p)
         except Exception as e:
-            print(f"  Skipped '{row['Description']}': {e}")
+            # Exception text can contain local input/output paths.
+            print(
+                f"  Skipped '{row['Description']}': "
+                f"{type(e).__name__} (details suppressed)"
+            )
     return paths

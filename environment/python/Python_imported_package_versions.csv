@@ -1,0 +1,20 @@
+import_name,distribution,version,status,source_files
+__future__,(Python standard library),3.10.18,stdlib,utils/environment_versions.py; utils/netviz.py
+ast,(Python standard library),3.10.18,stdlib,utils/environment_versions.py
+collections,(Python standard library),3.10.18,stdlib,utils/environment_versions.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+csv,(Python standard library),3.10.18,stdlib,utils/environment_versions.py
+importlib,(Python standard library),3.10.18,stdlib,utils/environment_versions.py
+json,(Python standard library),3.10.18,stdlib,utils/environment_versions.py
+matplotlib,matplotlib,3.10.6,installed,utils/netviz.py; utils/pathway_forest_plot.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+networkx,networkx,3.4.2,installed,utils/netviz.py
+numpy,numpy,2.2.6,installed,utils/netviz.py; utils/pathway_forest_plot.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+os,(Python standard library),3.10.18,stdlib,utils/pathway_forest_plot.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+pandas,pandas,2.3.3,installed,utils/netviz.py; utils/pathway_forest_plot.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+pathlib,(Python standard library),3.10.18,stdlib,utils/environment_versions.py; utils/netviz.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+platform,(Python standard library),3.10.18,stdlib,utils/environment_versions.py
+re,(Python standard library),3.10.18,stdlib,utils/abbreviate_lipid.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+statsmodels,statsmodels,0.14.5,installed,utils/pathway_forest_plot.py
+sys,(Python standard library),3.10.18,stdlib,utils/environment_versions.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+textwrap,(Python standard library),3.10.18,stdlib,utils/pathway_forest_plot.py; visualization/metabolomics_paper_vis.ipynb (cell 1)
+typing,(Python standard library),3.10.18,stdlib,utils/netviz.py
+utils,(local DASH4D utility),,local,visualization/metabolomics_paper_vis.ipynb (cell 1)

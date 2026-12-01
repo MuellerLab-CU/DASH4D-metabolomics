@@ -49,7 +49,18 @@ Conventions used throughout
 
 from __future__ import annotations
 
-from typing import Any, Dict, Hashable, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Hashable,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -83,6 +94,7 @@ TableLike = Union[str, pd.DataFrame]
 # --------------------------------------------------------------------------
 # Loading
 # --------------------------------------------------------------------------
+
 
 def load_network(
     nodes_path: TableLike,
@@ -187,19 +199,19 @@ def load_network(
     'myo-inositol'
     """
     nodes_df = (nodes_path if isinstance(nodes_path, pd.DataFrame)
-                else pd.read_csv(nodes_path, sep=sep))
+        else pd.read_csv(nodes_path, sep=sep))
     edges_df = (edges_path if isinstance(edges_path, pd.DataFrame)
-                else pd.read_csv(edges_path, sep=sep))
+        else pd.read_csv(edges_path, sep=sep))
 
     for col, argname in [(node_id_col, "node_id_col"),
-                         (node_label_col, "node_label_col")]:
+        (node_label_col, "node_label_col")]:
         if col not in nodes_df.columns:
             raise KeyError(
                 f"{argname}='{col}' not in node table. Available: "
                 f"{list(nodes_df.columns)}")
     for col, argname in [(edge_source_col, "edge_source_col"),
-                         (edge_target_col, "edge_target_col"),
-                         (edge_weight_col, "edge_weight_col")]:
+        (edge_target_col, "edge_target_col"),
+        (edge_weight_col, "edge_weight_col")]:
         if col not in edges_df.columns:
             raise KeyError(
                 f"{argname}='{col}' not in edge table. Available: "
@@ -233,8 +245,8 @@ def load_network(
     G = nx.Graph()
     for i, row in nodes_df.iterrows():
         attrs: Dict[str, Any] = {"label": labels.loc[i],
-                                 "group": bool(grp.loc[i]),
-                                 "kme": float(kme.loc[i])}
+            "group": bool(grp.loc[i]),
+            "kme": float(kme.loc[i])}
         for c in (extra_node_cols or []):
             if c in nodes_df.columns:
                 attrs[c] = row[c]
@@ -253,6 +265,7 @@ def load_network(
 # --------------------------------------------------------------------------
 # Layout
 # --------------------------------------------------------------------------
+
 
 def layout_components(
     G: nx.Graph,
@@ -328,7 +341,8 @@ def layout_components(
     if G.number_of_nodes() == 1:
         return {list(G.nodes())[0]: np.array([aspect / 2.0, 0.5])}
 
-    comps: List[set] = sorted(nx.connected_components(G), key=len, reverse=True)
+    comps: List[set] = sorted(nx.connected_components(G), key=len,
+        reverse=True)
 
     # each entry: [box_side, node_ids, local positions in the unit square]
     boxes: List[List[Any]] = []
@@ -345,13 +359,14 @@ def layout_components(
             mn, mx = P.min(axis=0), P.max(axis=0)
             rng = np.where(mx - mn < 1e-9, 1.0, mx - mn)
             P = (P - mn) / rng
-            if len(nodes_c) == 2:          # a pair is a line, not a square
+            if len(nodes_c) == 2:  # a pair is a line, not a square
                 P = P * np.array([1.0, 0.35]) + np.array([0.0, 0.325])
             p = {n: P[i] for i, n in enumerate(nodes_c)}
         boxes.append([len(nodes_c) ** component_spread, nodes_c, p])
 
     # each entry: (box_x, box_y, box_w, box_h, node_ids, local positions)
-    placements: List[Tuple[float, float, float, float, List[NodeId], dict]] = []
+    placements: List[Tuple[float, float, float, float, List[NodeId],
+        dict]] = []
     giant_side, giant_nodes, giant_p = boxes[0]
     rest = boxes[1:]
     dominant = bool(rest) and giant_side >= 2.0 * max(b[0] for b in rest)
@@ -385,7 +400,7 @@ def layout_components(
         for n in nodes_c:
             lx, ly = p[n]
             pos[n] = np.array([bx + bw * pad_frac + lx * iw,
-                               by + bh * pad_frac + ly * ih])
+                by + bh * pad_frac + ly * ih])
 
     P = np.array([pos[n] for n in pos])
     mn, mx = P.min(axis=0), P.max(axis=0)
@@ -398,6 +413,7 @@ def layout_components(
 # --------------------------------------------------------------------------
 # Plotting
 # --------------------------------------------------------------------------
+
 
 def plot_network(
     G: nx.Graph,
@@ -467,8 +483,8 @@ def plot_network(
         attribute.
     output_path : str, optional
         If given, the figure is written to this path at ``dpi`` resolution
-        and a confirmation line is printed. The figure object is returned
-        either way, so you can save it yourself instead.
+        and the output filename is printed. The figure object is
+        returned whether or not an output path was supplied.
     figsize : tuple of float, default (6, 4)
         Figure size in inches as ``(width, height)``. With ``dpi`` this
         fixes the output pixel dimensions exactly.
@@ -525,7 +541,8 @@ def plot_network(
         Data value mapped to the top of ``kme_cmap``. kME is expected on
         roughly a 0-1 scale, so the default matches it directly without
         rescaling to each graph's own observed range.
-    kme_title : str, default r"$\\mathbf{k_{ME}}$" (bold, upright k with ME subscript)
+    kme_title : str, default r"$\\mathbf{k_{ME}}$"
+        Bold upright k with ME subscript.
         Heading above the kME gradient bar in the legend.
     kme_ticks : sequence of float, optional
         kME values marked with a tick and label under the gradient bar.
@@ -568,7 +585,7 @@ def plot_network(
     pos : dict, optional
         Precomputed node positions, as returned by this function or by
         :func:`layout_components`. Supplying it skips layout entirely, so
-        you can reuse an arrangement you liked or keep several figures
+        an arrangement can be reused across multiple figures
         visually aligned. Overrides ``seed``, ``layout_k`` and
         ``component_spread``.
     repel_iterations : int, default 1500
@@ -581,7 +598,7 @@ def plot_network(
         returned axes tuple is None.
     group_title : str, default "Metabolite status"
         Heading above the status block of the legend.
-    group_labels : tuple of str, default ("Core metabolite", "Non-core metabolite")
+    group_labels : tuple of str, default core and non-core labels
         Legend wording as ``(group_true, group_false)``. When kME data is
         present, only ``group_labels[0]`` is used, next to the star marker
         (no swatch pair, since non-core simply means "no star"); the block
@@ -685,22 +702,28 @@ def plot_network(
     if node_size_scale is None:
         mean_deg = float(np.mean(list(degrees.values()))) if n_nodes else 1.0
         node_size_scale = float(np.clip(
-            420.0 * (area / 24.0) / (max(n_nodes, 1) * (node_size_base + mean_deg)),
+            420.0 * (area / 24.0) / (max(n_nodes,
+                1) * (node_size_base + mean_deg)),
             2.0, 260.0))
 
-    kme_vals = np.array([G.nodes[n].get("kme", np.nan) for n in nodes], dtype=float)
+    kme_vals = np.array([G.nodes[n].get("kme", np.nan) for n in nodes],
+        dtype=float)
     has_kme = np.isfinite(kme_vals).any()
     if has_kme:
-        cmap_obj = plt.get_cmap(kme_cmap) if isinstance(kme_cmap, str) else kme_cmap
+        cmap_obj = plt.get_cmap(kme_cmap) if isinstance(kme_cmap,
+            str) else kme_cmap
         kme_norm = plt.Normalize(vmin=kme_vmin, vmax=kme_vmax)
-        fallback = group_colors[1]  # nodes with no kME value (e.g. NaN) fall back to this
+        fallback = group_colors[
+            1]  # nodes with no kME value (e.g. NaN) fall back to this
         node_colors = [cmap_obj(kme_norm(v)) if np.isfinite(v) else fallback
-                       for v in kme_vals]
+            for v in kme_vals]
     else:
         # no kME data anywhere: original two-colour group fill
-        node_colors = [group_colors[0] if G.nodes[n].get("group") else group_colors[1]
-                       for n in nodes]
-    node_sizes = [node_size_scale * (node_size_base + degrees[n]) for n in nodes]
+        node_colors = [
+            group_colors[0] if G.nodes[n].get("group") else group_colors[1]
+            for n in nodes]
+    node_sizes = [
+        node_size_scale * (node_size_base + degrees[n]) for n in nodes]
     is_core = [bool(G.nodes[n].get("group")) for n in nodes]
 
     has_edges = G.number_of_edges() > 0
@@ -713,7 +736,7 @@ def plot_network(
         e_colors = [edge_colors[0] if x > 0 else edge_colors[1] for x in w]
         if span > 1e-12:
             e_widths = list(edge_width_min + (aw - cmin) / span
-                            * (edge_width_max - edge_width_min))
+                * (edge_width_max - edge_width_min))
         else:
             e_widths = [(edge_width_min + edge_width_max) / 2.0] * len(w)
     else:
@@ -735,8 +758,8 @@ def plot_network(
     fig = plt.figure(figsize=figsize, dpi=dpi)
     if show_legend:
         gs = fig.add_gridspec(2, 1, height_ratios=[1, legend_height_ratio],
-                              hspace=0.03, left=0.005, right=0.995,
-                              top=0.985, bottom=0.01)
+            hspace=0.03, left=0.005, right=0.995,
+            top=0.985, bottom=0.01)
         ax = fig.add_subplot(gs[0])
         ax_leg: Optional[Axes] = fig.add_subplot(gs[1])
         aspect_div = 1.0 + legend_height_ratio
@@ -757,31 +780,31 @@ def plot_network(
     pady = max((ys.max() - ys.min()) * 0.10, 1e-3)
     ax.set_xlim(xs.min() - padx, xs.max() + padx)
     ax.set_ylim(ys.min() - pady, ys.max() + pady)
-    ax.set_autoscale_on(False)      # display-space label maths needs this fixed
+    ax.set_autoscale_on(False)  # display-space label maths needs this fixed
     ax.set_axis_off()
 
     if has_edges:
         nx.draw_networkx_edges(G, pos, ax=ax, width=e_widths,
-                               edge_color=e_colors, alpha=edge_alpha)
+            edge_color=e_colors, alpha=edge_alpha)
     nx.draw_networkx_nodes(G, pos, ax=ax, node_color=node_colors,
-                           node_size=node_sizes, edgecolors=node_edge_color,
-                           linewidths=node_edge_width, alpha=0.95)
+        node_size=node_sizes, edgecolors=node_edge_color,
+        linewidths=node_edge_width, alpha=0.95)
 
     if any(is_core):
         core_nodes = [n for n in nodes if G.nodes[n].get("group")]
         core_xy = np.array([pos[n] for n in core_nodes])
         core_sizes = [node_size_scale * (node_size_base + degrees[n])
-                     / core_marker_size_scale for n in core_nodes]
+            / core_marker_size_scale for n in core_nodes]
         ax.scatter(core_xy[:, 0], core_xy[:, 1], marker=core_marker,
-                  s=core_sizes, facecolor=core_marker_color,
-                  edgecolor=core_marker_edge_color, linewidths=0.4,
-                  zorder=4)
+            s=core_sizes, facecolor=core_marker_color,
+            edgecolor=core_marker_edge_color, linewidths=0.4,
+            zorder=4)
 
     # Title first, so its box can act as an obstacle during label placement.
     title_artist = None
     if title:
         resolved_title_fs = (title_fontsize if title_fontsize is not None
-                             else label_fontsize * 1.35)
+            else label_fontsize * 1.35)
         title_artist = ax.text(
             0.012, 0.985, title, transform=ax.transAxes,
             fontsize=resolved_title_fs, fontweight="bold",
@@ -789,32 +812,38 @@ def plot_network(
 
     if label_mode != "none":
         to_label = ([n for n in nodes if G.nodes[n].get("group")]
-                    if label_mode == "group" else list(nodes))
+            if label_mode == "group" else list(nodes))
         if to_label:
             _place_labels(fig, ax, G, pos, nodes, to_label, node_sizes, dpi,
-                          label_fontsize, label_gap, repel_iterations,
-                          max_label_chars, reserved_artists=[title_artist]
-                          if title_artist is not None else None)
+                label_fontsize, label_gap, repel_iterations,
+                max_label_chars, reserved_artists=[title_artist]
+                if title_artist is not None else None)
 
     if show_legend and ax_leg is not None:
         _draw_legend(ax_leg, G, degrees, node_size_scale, node_size_base,
-                     group_colors, edge_colors, edge_width_min, edge_width_max,
-                     cmin, cmax, span, w, label_fontsize,
-                     group_title, group_labels, degree_title, effective_weight_title,
-                     direction_title, direction_labels,
-                     degree_examples, weight_examples,
-                     degree_rows_per_col, weight_rows_per_col,
-                     kme_vals=kme_vals, has_kme=has_kme,
-                     kme_cmap=cmap_obj if has_kme else None,
-                     kme_vmin=kme_vmin, kme_vmax=kme_vmax, kme_title=kme_title,
-                     kme_ticks=kme_ticks,
-                     core_marker=core_marker, core_marker_color=core_marker_color,
-                     core_marker_edge_color=core_marker_edge_color)
+            group_colors, edge_colors, edge_width_min, edge_width_max,
+            cmin, cmax, span, w, label_fontsize,
+            group_title, group_labels, degree_title,
+            effective_weight_title,
+            direction_title, direction_labels,
+            degree_examples, weight_examples,
+            degree_rows_per_col, weight_rows_per_col,
+            kme_vals=kme_vals, has_kme=has_kme,
+            kme_cmap=cmap_obj if has_kme else None,
+            kme_vmin=kme_vmin, kme_vmax=kme_vmax, kme_title=kme_title,
+            kme_ticks=kme_ticks,
+            core_marker=core_marker,
+            core_marker_color=core_marker_color,
+            core_marker_edge_color=core_marker_edge_color)
 
     if output_path:
         fig.savefig(output_path, dpi=dpi, facecolor="white")
-        print(f"saved -> {output_path}  ({figsize[0]}x{figsize[1]} in @ {dpi} "
-              f"dpi = {int(figsize[0]*dpi)}x{int(figsize[1]*dpi)} px)")
+        print(
+            f"saved -> {Path(output_path).name}  "
+            f"({figsize[0]}x{figsize[1]} in @ {dpi} "
+            f"dpi = {int(figsize[0] * dpi)}x"
+            f"{int(figsize[1] * dpi)} px)"
+        )
 
     return fig, (ax, ax_leg), pos
 
@@ -905,12 +934,12 @@ def _place_labels(
             txt = txt[:max_chars - 1] + "\u2026"
         disp[n] = start
         texts[n] = ax.text(*ax.transData.inverted().transform(start), txt,
-                           fontsize=fontsize, ha="center", va="center",
-                           zorder=5,
+            fontsize=fontsize, ha="center", va="center",
+            zorder=5,
                            # transparent, but its padding is what we measure
-                           bbox=dict(boxstyle="round,pad=0.12",
-                                     facecolor="none", alpha=0.0,
-                                     edgecolor="none"))
+            bbox=dict(boxstyle="round,pad=0.12",
+                facecolor="none", alpha=0.0,
+                edgecolor="none"))
 
     half_w: Dict[NodeId, float] = {}
     half_h: Dict[NodeId, float] = {}
@@ -928,7 +957,7 @@ def _place_labels(
     for art in (reserved_artists or []):
         rb = art.get_window_extent(renderer=renderer)
         reserved.append(((rb.x0 + rb.x1) / 2.0, (rb.y0 + rb.y1) / 2.0,
-                         rb.width / 2.0 + 2.0, rb.height / 2.0 + 2.0))
+            rb.width / 2.0 + 2.0, rb.height / 2.0 + 2.0))
 
     for _ in range(iterations):
         moved = False
@@ -943,7 +972,7 @@ def _place_labels(
                 oy = (half_h[a] + half_h[b]) - abs(d[1])
                 if ox > 0 and oy > 0:
                     moved = True
-                    if oy < ox:        # separate along the cheaper axis
+                    if oy < ox:  # separate along the cheaper axis
                         s = 1.0 if d[1] >= 0 else -1.0
                         disp[a][1] += s * oy * 0.5
                         disp[b][1] -= s * oy * 0.5
@@ -992,13 +1021,17 @@ def _place_labels(
         # keep every label inside the panel
         for n in keys:
             if disp[n][0] - half_w[n] < ab.x0:
-                disp[n][0] = ab.x0 + half_w[n]; moved = True
+                disp[n][0] = ab.x0 + half_w[n]
+                moved = True
             if disp[n][0] + half_w[n] > ab.x1:
-                disp[n][0] = ab.x1 - half_w[n]; moved = True
+                disp[n][0] = ab.x1 - half_w[n]
+                moved = True
             if disp[n][1] - half_h[n] < ab.y0:
-                disp[n][1] = ab.y0 + half_h[n]; moved = True
+                disp[n][1] = ab.y0 + half_h[n]
+                moved = True
             if disp[n][1] + half_h[n] > ab.y1:
-                disp[n][1] = ab.y1 - half_h[n]; moved = True
+                disp[n][1] = ab.y1 - half_h[n]
+                moved = True
 
         if not moved:
             break
@@ -1023,21 +1056,21 @@ def _place_labels(
         dx = np.abs(c[0] - node_disp[:, 0])
         dy = np.abs(c[1] - node_disp[:, 1])
         if (((dx < half_w[n] + node_rad + label_gap) &
-             (dy < half_h[n] + node_rad + label_gap)).any()):
+            (dy < half_h[n] + node_rad + label_gap)).any()):
             return True
         for rcx, rcy, rhw, rhh in reserved:
             if (abs(c[0] - rcx) < half_w[n] + rhw and
-                    abs(c[1] - rcy) < half_h[n] + rhh):
+                abs(c[1] - rcy) < half_h[n] + rhh):
                 return True
         for m in keys:
             if m == n:
                 continue
             d = c - disp[m]
             if (abs(d[0]) < half_w[n] + half_w[m] and
-                    abs(d[1]) < half_h[n] + half_h[m]):
+                abs(d[1]) < half_h[n] + half_h[m]):
                 return True
         return (c[0] - half_w[n] < ab.x0 or c[0] + half_w[n] > ab.x1 or
-                c[1] - half_h[n] < ab.y0 or c[1] + half_h[n] > ab.y1)
+            c[1] - half_h[n] < ab.y0 or c[1] + half_h[n] > ab.y1)
 
     # labels trapped inside a dense core: search rings for a free slot
     reach = max(ab.width, ab.height) * 0.6
@@ -1072,14 +1105,14 @@ def _place_labels(
         u = v / L
         start = p + u * (node_rad[i] + 0.8)
         t = min(half_w[n] / abs(u[0]) if abs(u[0]) > 1e-9 else 1e9,
-                half_h[n] / abs(u[1]) if abs(u[1]) > 1e-9 else 1e9)
+            half_h[n] / abs(u[1]) if abs(u[1]) > 1e-9 else 1e9)
         end = q - u * t
-        if np.dot(end - start, u) <= 0:     # label sits on its node; no line
+        if np.dot(end - start, u) <= 0:  # label sits on its node; no line
             continue
         x0, y0 = inv.transform(start)
         x1, y1 = inv.transform(end)
         ax.plot([x0, x1], [y0, y1], "-", color="#666666", lw=0.28,
-                alpha=0.75, zorder=2)
+            alpha=0.75, zorder=2)
 
 
 def _draw_legend(
@@ -1203,7 +1236,8 @@ def _draw_legend(
         Value at the bottom of the gradient bar.
     kme_vmax : float, default 1.0
         Value at the top of the gradient bar.
-    kme_title : str, default r"$\\mathbf{k_{ME}}$" (bold, upright k with ME subscript)
+    kme_title : str, default r"$\\mathbf{k_{ME}}$"
+        Bold upright k with ME subscript.
         Heading above the gradient bar.
     kme_ticks : sequence of float, optional
         kME values to mark with a tick and label under the gradient bar.
@@ -1230,8 +1264,8 @@ def _draw_legend(
     sub_fs = fontsize * 1.02
     item_fs = fontsize * 0.92
     y_title = 0.90
-    rows3 = [0.62, 0.37, 0.12]      # used by the fixed 3-row degree fallback
-    rows2 = [0.56, 0.22]            # used by the status/direction blocks
+    rows3 = [0.62, 0.37, 0.12]  # used by the fixed 3-row degree fallback
+    rows2 = [0.56, 0.22]  # used by the status/direction blocks
 
     def row_ys(nrows: int) -> List[float]:
         """
@@ -1297,40 +1331,44 @@ def _draw_legend(
         if core_items:
             groups.append(("core_marker", group_title, core_items, 1))
     else:
-        status_items = ([(group_colors[0], group_labels[0])] if has_true else []) + \
-                       ([(group_colors[1], group_labels[1])] if has_false else [])
+        status_items = ([(group_colors[0],
+            group_labels[0])] if has_true else []) + \
+                       ([(group_colors[1],
+                           group_labels[1])] if has_false else [])
         if len(status_items) > 1:
             groups.append(("status", group_title, status_items, 1))
 
     if has_kme and kme_cmap is not None:
         resolved_kme_ticks = (list(kme_ticks) if kme_ticks is not None
-                             else [kme_vmin, (kme_vmin + kme_vmax) / 2.0, kme_vmax])
+            else [kme_vmin, (kme_vmin + kme_vmax) / 2.0,
+                kme_vmax])
         groups.append(("kme", kme_title, resolved_kme_ticks, 1))
 
     d = [degrees[n] for n in G.nodes()]
     if d and max(d) > min(d):
         if degree_examples is None:
-            degree_examples = sorted({min(d), int(round((min(d) + max(d)) / 2)),
-                                      max(d)})
+            degree_examples = sorted({min(d),
+                int(round((min(d) + max(d)) / 2)),
+                max(d)})
         degree_examples = list(degree_examples)
         rpc = max(1, int(degree_rows_per_col))
-        dnc = max(1, -(-len(degree_examples) // rpc))   # ceil(n / rows_per_col)
+        dnc = max(1, -(-len(degree_examples) // rpc))  # ceil(n / rows_per_col)
         groups.append(("degree", degree_title, degree_examples, dnc))
 
     if len(weights) and span > 1e-12:
         if weight_examples is None:
             weight_examples = [round(cmin + f * span, 2)
-                               for f in (0.05, 0.35, 0.65, 0.95)]
+                for f in (0.05, 0.35, 0.65, 0.95)]
         weight_examples = list(weight_examples)
         rpc = max(1, int(weight_rows_per_col))
-        wnc = max(1, -(-len(weight_examples) // rpc))   # ceil(n / rows_per_col)
+        wnc = max(1, -(-len(weight_examples) // rpc))  # ceil(n / rows_per_col)
         groups.append(("weight", weight_title, weight_examples, wnc))
 
     if len(weights):
         dir_items = ([(edge_colors[0], direction_labels[0])]
-                     if (weights > 0).any() else []) + \
+            if (weights > 0).any() else []) + \
                     ([(edge_colors[1], direction_labels[1])]
-                     if (weights < 0).any() else [])
+                        if (weights < 0).any() else [])
         # only meaningful with both signs present; a same-sign network has
         # nothing for a direction legend to distinguish
         if len(dir_items) > 1:
@@ -1353,7 +1391,8 @@ def _draw_legend(
             col = max(text_w(str(v), item_fs) for v in items) + 0.050
             w_items = col * ncols + col_gap * (ncols - 1)
         elif kind == "weight":
-            col = max(text_w(f"{v:.2f}", item_fs) for v in items) + swatch_w + pad
+            col = max(text_w(f"{v:.2f}",
+                item_fs) for v in items) + swatch_w + pad
             w_items = col * ncols + col_gap * (ncols - 1)
         elif kind == "kme":
             end_label_w = max(text_w(f"{v:.2g}", item_fs) for v in items)
@@ -1361,12 +1400,13 @@ def _draw_legend(
             # label's width at each end
             w_items = kme_bar_w + end_label_w
         else:
-            w_items = max(text_w(lab, item_fs) for _, lab in items) + swatch_w + pad
+            w_items = max(text_w(lab, item_fs) for _,
+                lab in items) + swatch_w + pad
         widths.append(max(w_title, w_items))
 
     total = sum(widths)
     gap = max((1.0 - total) / max(len(groups), 1), 0.01)
-    if total + gap * len(groups) > 1.0:          # too wide: shrink to fit
+    if total + gap * len(groups) > 1.0:  # too wide: shrink to fit
         scale = 0.98 / (total + gap * len(groups))
         sub_fs *= scale
         item_fs *= scale
@@ -1377,86 +1417,78 @@ def _draw_legend(
     x = gap * 0.4
     for (kind, ttl, items, ncols), gw in zip(groups, widths):
         ax_leg.text(x, y_title, ttl, fontsize=sub_fs, fontweight="bold",
-                    ha="left", va="center")
+            ha="left", va="center")
         if kind == "status":
             for yy, (fc, lab) in zip(rows2, items):
                 ax_leg.scatter(x + 0.012, yy, s=26, facecolor=fc,
-                               edgecolor="black", linewidths=0.3, zorder=3)
+                    edgecolor="black", linewidths=0.3, zorder=3)
                 ax_leg.text(x + 0.032, yy, lab, fontsize=item_fs,
-                            ha="left", va="center")
+                    ha="left", va="center")
         elif kind == "core_marker":
             sample_fc = kme_cmap(0.55) if kme_cmap is not None else "#9CB3C9"
             for yy, (is_core, lab) in zip(rows2, items):
                 ax_leg.scatter(x + 0.014, yy, s=30, facecolor=sample_fc,
-                               edgecolor="black", linewidths=0.3, zorder=3)
+                    edgecolor="black", linewidths=0.3, zorder=3)
                 if is_core:
                     ax_leg.scatter(x + 0.014, yy, marker=core_marker, s=13,
-                                   facecolor=core_marker_color,
-                                   edgecolor=core_marker_edge_color,
-                                   linewidths=0.3, zorder=4)
+                        facecolor=core_marker_color,
+                        edgecolor=core_marker_edge_color,
+                        linewidths=0.3, zorder=4)
                 ax_leg.text(x + 0.032, yy, lab, fontsize=item_fs,
-                            ha="left", va="center")
+                    ha="left", va="center")
         elif kind == "kme":
             yy = rows2[0]
             bar_x0 = x + 0.004
             bar_x1 = bar_x0 + kme_bar_w
             grad = np.linspace(0, 1, 256).reshape(1, -1)
-            ax_leg.imshow(grad, extent=[bar_x0, bar_x1, yy - 0.045, yy + 0.045],
-                         cmap=kme_cmap, aspect="auto", zorder=3)
+            ax_leg.imshow(grad,
+                extent=[bar_x0, bar_x1, yy - 0.045, yy + 0.045],
+                cmap=kme_cmap, aspect="auto", zorder=3)
             ax_leg.add_patch(mpatches.Rectangle(
                 (bar_x0, yy - 0.045), bar_x1 - bar_x0, 0.09, fill=False,
                 edgecolor="black", linewidth=0.4, zorder=4))
             span_kme = max(kme_vmax - kme_vmin, 1e-12)
-            for tv in items:      # items is the resolved kme_ticks list
+            for tv in items:  # items is the resolved kme_ticks list
                 frac = np.clip((tv - kme_vmin) / span_kme, 0, 1)
                 tx = bar_x0 + frac * (bar_x1 - bar_x0)
                 ax_leg.plot([tx, tx], [yy - 0.045, yy - 0.058],
-                           color="black", lw=0.5, zorder=4)
-                ax_leg.text(tx, yy - 0.066, f"{tv:.2g}", fontsize=item_fs * 0.92,
-                           ha="center", va="top")
+                    color="black", lw=0.5, zorder=4)
+                ax_leg.text(tx, yy - 0.066, f"{tv:.2g}",
+                    fontsize=item_fs * 0.92,
+                    ha="center", va="top")
         elif kind == "degree":
-            nrows = -(-len(items) // ncols)      # ceil(len / ncols)
+            nrows = -(-len(items) // ncols)  # ceil(len / ncols)
             rows = row_ys(nrows)
             col_w = (gw - col_gap * (ncols - 1)) / ncols
             for idx, dv in enumerate(items):
                 cx = x + (idx % ncols) * (col_w + col_gap)
                 cy = rows[idx // ncols]
                 ax_leg.scatter(cx + 0.020, cy,
-                               s=node_size_scale * (node_size_base + dv),
-                               facecolor="#CCCCCC", edgecolor="black",
-                               linewidths=0.3, zorder=3)
+                    s=node_size_scale * (node_size_base + dv),
+                    facecolor="#CCCCCC", edgecolor="black",
+                    linewidths=0.3, zorder=3)
                 ax_leg.text(cx + 0.045, cy, f"{dv}", fontsize=item_fs,
-                            ha="left", va="center")
+                    ha="left", va="center")
         elif kind == "weight":
-            nrows = -(-len(items) // ncols)      # ceil(len / ncols)
+            nrows = -(-len(items) // ncols)  # ceil(len / ncols)
             rows = row_ys(nrows)
             col_w = (gw - col_gap * (ncols - 1)) / ncols
             for idx, rv in enumerate(items):
                 cx = x + (idx % ncols) * (col_w + col_gap)
                 cy = rows[idx // ncols]
-                nrm = np.clip((rv - cmin) / span, 0, 1) if span > 1e-12 else 0.5
+                nrm = np.clip((rv - cmin) / span, 0,
+                    1) if span > 1e-12 else 0.5
                 ax_leg.plot([cx + 0.004, cx + swatch_w], [cy, cy],
-                            color="#777777",
-                            lw=ew_min + nrm * (ew_max - ew_min),
-                            solid_capstyle="round", zorder=3)
+                    color="#777777",
+                    lw=ew_min + nrm * (ew_max - ew_min),
+                    solid_capstyle="round", zorder=3)
                 ax_leg.text(cx + swatch_w + 0.008, cy, f"{rv:.2f}",
-                            fontsize=item_fs, ha="left", va="center")
+                    fontsize=item_fs, ha="left", va="center")
         else:
             rows = rows2 if len(items) > 1 else [rows2[0]]
             for yy, (col, lab) in zip(rows, items):
                 ax_leg.plot([x + 0.004, x + swatch_w], [yy, yy], color=col,
-                            lw=1.6, solid_capstyle="round", zorder=3)
+                    lw=1.6, solid_capstyle="round", zorder=3)
                 ax_leg.text(x + swatch_w + 0.008, yy, lab, fontsize=item_fs,
-                            ha="left", va="center")
+                    ha="left", va="center")
         x += gw + gap
-
-
-if __name__ == "__main__":
-    G = load_network(
-        "/mnt/user-data/uploads/plasma_module3_nodes_raw.tsv",
-        "/mnt/user-data/uploads/plasma_module3_edges_raw.tsv",
-        correlation_threshold=0.5,
-    )
-    print(f"{G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
-    plot_network(G, output_path="/mnt/user-data/outputs/plasma_module3_network.png",
-                 seed=42, title="Plasma module 3")

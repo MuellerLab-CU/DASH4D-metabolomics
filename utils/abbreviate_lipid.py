@@ -56,7 +56,7 @@ _FA_MAP = {
     "eicosadienoyl":      "20:2",
     "eicosatrienoyl":     "20:3",
     "dihomo-linolenoyl":  "20:3",
-    "meadoyl":            "20:3",   # Mead acid (n-9)
+    "meadoyl":            "20:3", # Mead acid (n-9)
     "arachidonoyl":       "20:4",
     "eicosapentaenoyl":   "20:5",
     "heneicosanoyl":      "21:0",
@@ -82,13 +82,14 @@ _GP_CLASS = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _clean(name: str) -> str:
     """Strip Metabolon noise: trailing *, (1)/(2) isomer tags, extra spaces."""
     name = str(name).strip()
-    name = re.sub(r"\s*\[\d+\]\s*$", "", name)    # trailing [1], [2]
-    name = re.sub(r"\s*\(\d+\)\s*$", "", name)    # trailing (1), (2)
-    name = re.sub(r"\*+$",           "", name)    # trailing **
-    name = re.sub(r"\s{2,}",         " ", name)   # collapse spaces
+    name = re.sub(r"\s*\[\d+\]\s*$", "", name)  # trailing [1], [2]
+    name = re.sub(r"\s*\(\d+\)\s*$", "", name)  # trailing (1), (2)
+    name = re.sub(r"\*+$", "", name)  # trailing **
+    name = re.sub(r"\s{2,}", " ", name)  # collapse spaces
     return name.strip()
 
 
@@ -104,10 +105,16 @@ def _first_shorthand(name: str):
     """Extract LIPID MAPS shorthand from last parenthetical group.
     Handles nested parens like (OH)/(2OH). Takes first isomer.
     """
-    pattern = r'\(\s*([POdtme]?-?\d+:\d+(?:\(\w+\))?(?:/(?:[POdtme]?-?)?\d+:\d+(?:\(\w+\))?)*)\s*[,*)]'
+    pattern = (
+        r'\(\s*([POdtme]?-?\d+:\d+(?:\(\w+\))?'
+        r'(?:/(?:[POdtme]?-?)?\d+:\d+(?:\(\w+\))?)*)\s*[,*)]'
+    )
     matches = list(re.finditer(pattern, name))
     if not matches:
-        pattern2 = r'\(\s*([dtm]\d+:\d+(?:\(\w+\))?(?:/\d+:\d+(?:\(\w+\))?)*)\s*[,)]'
+        pattern2 = (
+            r'\(\s*([dtm]\d+:\d+(?:\(\w+\))?'
+            r'(?:/\d+:\d+(?:\(\w+\))?)*)\s*[,)]'
+        )
         matches = list(re.finditer(pattern2, name))
     if not matches:
         return None
@@ -136,6 +143,7 @@ def _fa_codes_from_name(name: str) -> list[str]:
 # Main function
 # ---------------------------------------------------------------------------
 
+
 def abbreviate_lipid(name: str) -> str:
     """
     Convert Metabolon full lipid name to LIPID MAPS shorthand.
@@ -160,12 +168,12 @@ def abbreviate_lipid(name: str) -> str:
     "glycosyl ceramide (d18:1/16:0)*"              → "HexCer d18:1/16:0"
     "phosphatidylcholine (16:0/18:1)*"             → "PC 16:0/18:1"
     "phosphatidylethanolamine (P-18:1/20:4)*"      → "PE P-18:1/20:4"
-    "1-palmitoyl-2-(hydroxylinoleoyl)-GPC (16:0/18:2(OH))*" → "PC 16:0/18:2(OH)"
+    Hydroxylinoleoyl GPC (16:0/18:2(OH)) → PC 16:0/18:2(OH)
     "N-methylhydroxyproline**"                     → "N-methylhydroxyproline"
     """
     cleaned = _clean(name)
-    lc      = cleaned.lower()
-    sh      = _first_shorthand(cleaned)   # shorthand from parentheses if present
+    lc = cleaned.lower()
+    sh = _first_shorthand(cleaned)  # shorthand from parentheses if present
 
     # -----------------------------------------------------------------------
     # 1. Sphingolipids — check before GP to avoid false headgroup matches
@@ -191,7 +199,8 @@ def abbreviate_lipid(name: str) -> str:
             return f"Hex2Cer {sh}"
         return "Hex2Cer"
 
-    if "glycosyl" in lc and ("sphingosine" in lc or "ceramide" in lc or "sphingadienine" in lc):
+    if "glycosyl" in lc and (
+        "sphingosine" in lc or "ceramide" in lc or "sphingadienine" in lc):
         if sh:
             return f"HexCer {sh}"
         return "HexCer"
@@ -207,7 +216,7 @@ def abbreviate_lipid(name: str) -> str:
         if "sphinganine" in lc:
             prefix = "dhCer"
         elif "sphingadienine" in lc:
-            prefix = "Cer"    # d18:2 base
+            prefix = "Cer"  # d18:2 base
         elif "phytosphingosine" in lc:
             prefix = "PhytoCer"
         else:
@@ -311,7 +320,8 @@ def abbreviate_lipid(name: str) -> str:
     # -----------------------------------------------------------------------
     # 4. Glycerolipids (GL): diacylglycerol, monoacylglycerol
     # -----------------------------------------------------------------------
-    if "glycerol" in lc and not any(x in lc for x in ["glycerophospho", "galactosyl", "glucosyl"]):
+    if "glycerol" in lc and not any(x in lc for x in ["glycerophospho",
+        "galactosyl", "glucosyl"]):
         if "monoacyl" in lc or re.match(r"1-\w+glycerol|2-\w+glycerol", lc):
             if sh:
                 return f"MG {sh}"
@@ -348,6 +358,7 @@ def abbreviate_lipid(name: str) -> str:
 # Batch helper
 # ---------------------------------------------------------------------------
 
+
 def abbreviate_lipid_series(series) -> "pd.Series":
     """Apply abbreviate_lipid to a pandas Series."""
     return series.apply(abbreviate_lipid)
@@ -359,61 +370,65 @@ def abbreviate_lipid_series(series) -> "pd.Series":
 if __name__ == "__main__":
     test_cases = [
         # Diacyl GP
-        ("1-palmitoyl-2-oleoyl-GPC (16:0/18:1)",             "PC 16:0/18:1"),
-        ("1-stearoyl-2-arachidonoyl-GPC (18:0/20:4)",        "PC 18:0/20:4"),
-        ("1-oleoyl-2-docosahexaenoyl-GPE (18:1/22:6)*",      "PE 18:1/22:6"),
-        ("1-palmitoyl-2-arachidonoyl-GPI (16:0/20:4)*",      "PI 16:0/20:4"),
-        ("1-stearoyl-2-oleoyl-GPS (18:0/18:1)",              "PS 18:0/18:1"),
+        ("1-palmitoyl-2-oleoyl-GPC (16:0/18:1)", "PC 16:0/18:1"),
+        ("1-stearoyl-2-arachidonoyl-GPC (18:0/20:4)", "PC 18:0/20:4"),
+        ("1-oleoyl-2-docosahexaenoyl-GPE (18:1/22:6)*", "PE 18:1/22:6"),
+        ("1-palmitoyl-2-arachidonoyl-GPI (16:0/20:4)*", "PI 16:0/20:4"),
+        ("1-stearoyl-2-oleoyl-GPS (18:0/18:1)", "PS 18:0/18:1"),
         # Lyso sn-1
-        ("1-myristoyl-GPC (14:0)",                           "LPC 14:0/0:0"),
-        ("1-oleoyl-GPE (18:1)",                              "LPE 18:1/0:0"),
-        ("1-palmitoyl-GPI (16:0)",                           "LPI 16:0/0:0"),
-        ("1-stearoyl-GPG (18:0)",                            "LPG 18:0/0:0"),
+        ("1-myristoyl-GPC (14:0)", "LPC 14:0/0:0"),
+        ("1-oleoyl-GPE (18:1)", "LPE 18:1/0:0"),
+        ("1-palmitoyl-GPI (16:0)", "LPI 16:0/0:0"),
+        ("1-stearoyl-GPG (18:0)", "LPG 18:0/0:0"),
         # Lyso sn-2
-        ("2-palmitoyl-GPC (16:0)*",                          "LPC 0:0/16:0"),
-        ("2-oleoyl-GPC (18:1)*",                             "LPC 0:0/18:1"),
-        ("2-arachidonoyl-GPC (20:4)*",                       "LPC 0:0/20:4"),
+        ("2-palmitoyl-GPC (16:0)*", "LPC 0:0/16:0"),
+        ("2-oleoyl-GPC (18:1)*", "LPC 0:0/18:1"),
+        ("2-arachidonoyl-GPC (20:4)*", "LPC 0:0/20:4"),
         # Plasmalogen
-        ("1-(1-enyl-palmitoyl)-2-arachidonoyl-GPC (P-16:0/20:4)*", "PC P-16:0/20:4"),
-        ("1-(1-enyl-stearoyl)-2-oleoyl-GPE (P-18:0/18:1)",  "PE P-18:0/18:1"),
-        ("1-(1-enyl-palmitoyl)-GPC (P-16:0)*",              "LPC P-16:0/0:0"),
-        ("1-(1-enyl-oleoyl)-GPC (P-18:1)*",                 "LPC P-18:1/0:0"),
+        ("1-(1-enyl-palmitoyl)-2-arachidonoyl-GPC (P-16:0/20:4)*",
+            "PC P-16:0/20:4"),
+        ("1-(1-enyl-stearoyl)-2-oleoyl-GPE (P-18:0/18:1)", "PE P-18:0/18:1"),
+        ("1-(1-enyl-palmitoyl)-GPC (P-16:0)*", "LPC P-16:0/0:0"),
+        ("1-(1-enyl-oleoyl)-GPC (P-18:1)*", "LPC P-18:1/0:0"),
         # Ether (O-)
-        ("1-palmityl-GPC (O-16:0)",                          "LPC O-16:0"),
-        ("1-stearyl-GPC (O-18:0)*",                          "LPC O-18:0"),
-        ("1-palmityl-2-oleoyl-GPC (O-16:0/18:1)*",          "PC O-16:0/18:1"),
-        ("1-stearyl-2-arachidonoyl-GPC (O-18:0/20:4)*",     "PC O-18:0/20:4"),
+        ("1-palmityl-GPC (O-16:0)", "LPC O-16:0"),
+        ("1-stearyl-GPC (O-18:0)*", "LPC O-18:0"),
+        ("1-palmityl-2-oleoyl-GPC (O-16:0/18:1)*", "PC O-16:0/18:1"),
+        ("1-stearyl-2-arachidonoyl-GPC (O-18:0/20:4)*", "PC O-18:0/20:4"),
         # Named phospholipids (no GP suffix)
-        ("phosphatidylcholine (16:0/18:1)*",                 "PC 16:0/18:1"),
-        ("phosphatidylcholine (18:0/20:5, 16:0/22:5n6)*",   "PC 18:0/20:5"),
-        ("phosphatidylethanolamine (P-18:1/20:4, P-16:0/22:5n3)*", "PE P-18:1/20:4"),
+        ("phosphatidylcholine (16:0/18:1)*", "PC 16:0/18:1"),
+        ("phosphatidylcholine (18:0/20:5, 16:0/22:5n6)*", "PC 18:0/20:5"),
+        ("phosphatidylethanolamine (P-18:1/20:4, P-16:0/22:5n3)*",
+            "PE P-18:1/20:4"),
         # Glycerolipids
         ("palmitoyl-arachidonoyl-glycerol (16:0/20:4) [1]*", "DG 16:0/20:4"),
-        ("oleoyl-oleoyl-glycerol (18:1/18:1) [1]*",          "DG 18:1/18:1"),
-        ("1-oleoylglycerol (18:1)",                           "MG 18:1"),
+        ("oleoyl-oleoyl-glycerol (18:1/18:1) [1]*", "DG 18:1/18:1"),
+        ("1-oleoylglycerol (18:1)", "MG 18:1"),
         # Sphingomyelin
-        ("sphingomyelin (d18:1/16:0, d17:1/18:0)*",          "SM d18:1/16:0"),
-        ("sphingomyelin (d18:1/24:1, d18:2/24:0)*",          "SM d18:1/24:1"),
-        ("myristoyl dihydrosphingomyelin (d18:0/14:0)*",     "dhSM d18:0/14:0"),
-        ("palmitoyl sphingomyelin (d18:1/16:0)",             "SM d18:1/16:0"),
-        ("stearoyl sphingomyelin (d18:1/18:0)",              "SM d18:1/18:0"),
+        ("sphingomyelin (d18:1/16:0, d17:1/18:0)*", "SM d18:1/16:0"),
+        ("sphingomyelin (d18:1/24:1, d18:2/24:0)*", "SM d18:1/24:1"),
+        ("myristoyl dihydrosphingomyelin (d18:0/14:0)*", "dhSM d18:0/14:0"),
+        ("palmitoyl sphingomyelin (d18:1/16:0)", "SM d18:1/16:0"),
+        ("stearoyl sphingomyelin (d18:1/18:0)", "SM d18:1/18:0"),
         # Ceramide
-        ("ceramide (d18:1/16:0, d16:1/18:0)*",              "Cer d18:1/16:0"),
-        ("ceramide (d18:1/20:0, d16:1/22:0, d20:1/18:0)*",  "Cer d18:1/20:0"),
+        ("ceramide (d18:1/16:0, d16:1/18:0)*", "Cer d18:1/16:0"),
+        ("ceramide (d18:1/20:0, d16:1/22:0, d20:1/18:0)*", "Cer d18:1/20:0"),
         # N-acyl sphingosines
-        ("N-palmitoyl-sphingosine (d18:1/16:0)",             "Cer d18:1/16:0"),
-        ("N-stearoyl-sphinganine (d18:0/18:0)*",             "dhCer d18:0/18:0"),
-        ("N-palmitoyl-sphingadienine (d18:2/16:0)*",         "Cer d18:2/16:0"),
+        ("N-palmitoyl-sphingosine (d18:1/16:0)", "Cer d18:1/16:0"),
+        ("N-stearoyl-sphinganine (d18:0/18:0)*", "dhCer d18:0/18:0"),
+        ("N-palmitoyl-sphingadienine (d18:2/16:0)*", "Cer d18:2/16:0"),
         # Glycosyl/lactosyl
-        ("glycosyl ceramide (d18:1/20:0, d16:1/22:0)*",     "HexCer d18:1/20:0"),
-        ("glycosyl-N-palmitoyl-sphingosine (d18:1/16:0)",   "HexCer d18:1/16:0"),
-        ("lactosyl-N-palmitoyl-sphingosine (d18:1/16:0)*",  "Hex2Cer d18:1/16:0"),
+        ("glycosyl ceramide (d18:1/20:0, d16:1/22:0)*", "HexCer d18:1/20:0"),
+        ("glycosyl-N-palmitoyl-sphingosine (d18:1/16:0)", "HexCer d18:1/16:0"),
+        ("lactosyl-N-palmitoyl-sphingosine (d18:1/16:0)*",
+            "Hex2Cer d18:1/16:0"),
         # Hydroxy chains
-        ("1-palmitoyl-2-(hydroxylinoleoyl)-GPC (16:0/18:2(OH))*", "PC 16:0/18:2(OH)"),
+        ("1-palmitoyl-2-(hydroxylinoleoyl)-GPC (16:0/18:2(OH))*",
+            "PC 16:0/18:2(OH)"),
         # Non-lipid → cleaned only
-        ("N-methylhydroxyproline**",                          "N-methylhydroxyproline"),
-        ("taurocholate",                                      "taurocholate"),
-        ("12,13-DiHOME",                                      "12,13-DiHOME"),
+        ("N-methylhydroxyproline**", "N-methylhydroxyproline"),
+        ("taurocholate", "taurocholate"),
+        ("12,13-DiHOME", "12,13-DiHOME"),
     ]
 
     passed = failed = 0
@@ -430,4 +445,7 @@ if __name__ == "__main__":
             passed += 1
 
     print(f"\n{'='*50}")
-    print(f"Results: {passed} passed, {failed} failed out of {passed+failed} tests")
+    print(
+        f"Results: {passed} passed, {failed} failed out of "
+        f"{passed + failed} tests"
+    )

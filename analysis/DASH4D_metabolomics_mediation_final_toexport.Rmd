@@ -91,26 +91,26 @@ prepare_block <- function(df, DASHcomp=TRUE) {
     )
 }
 
-dir.create("../intermediate/metabolomics/included/paper", recursive=TRUE, showWarnings=F)
+dir.create("../intermediate/WGCNA", recursive=TRUE, showWarnings=F)
 
 
 ```
 
-## 1. Data loading and process
+### 1. Data loading and process
 
-### 1.1 Load data
+#### 1.1 Load data
 
 ```{r read metabo intermediate data, include=T}
 
 ## file path
 INTERMEDIATE_FECAL_METABO = 
-  "../intermediate/metabolomics/included/fecal_metabolites_filtered_nodrug_impute_with_diet.tsv"
+  "../data/fecal_metabolites_filtered_nodrug_impute_with_diet.tsv"
 INTERMEDIATE_FECAL_ANNO = 
-  "../intermediate/metabolomics/included/fecal_metabolites_anno.tsv"
+  "../data/fecal_metabolites_anno.tsv"
 INTERMEDIATE_PLASMA_METABO =
-  "../intermediate/metabolomics/included/plasma_metabolites_filtered_nodrug_impute_with_diet.tsv"
+  "../data/plasma_metabolites_filtered_nodrug_impute_with_diet.tsv"
 INTERMEDIATE_PLASMA_ANNO =
-  "../intermediate/metabolomics/included/plasma_metabolites_anno.tsv"
+  "../data/plasma_metabolites_anno.tsv"
 
 ## load pre-processed metabolomics data with metadata
 fecal_metabo_diet <- read.table(INTERMEDIATE_FECAL_METABO, header=T, sep="\t") %>%
@@ -135,7 +135,7 @@ plasma_metabo_anno <- read.delim2(INTERMEDIATE_PLASMA_ANNO,
 
 ```
 
-### 1.2 data filter and transformation
+#### 1.2 data filter and transformation
 
 ```{r data-prepare, include=T}
 
@@ -147,13 +147,6 @@ fecal_metabo_diet_complete <- fecal_metabo_diet %>%
 plasma_metabo_diet_complete <- plasma_metabo_diet %>%
   filter(!is.na(fb_glucose) & 
          !is.na(SBP))
-
-# ## sensitivity analysis
-# %>% 
-#   filter(paste(pptid, diet) %in%
-#            paste(fecal_metabo_diet_complete$pptid,
-#                  fecal_metabo_diet_complete$diet))
-
 
 ## metadata with baseline
 metadata_fecal_withbaseline <-
@@ -194,7 +187,7 @@ outcome_plasma_withbaseline <-
 
 ```
 
-### 1.3 regress individual and period effect out
+#### 1.3 regress individual and period effect out
 
 Regress individual and period effect out:
 
@@ -339,16 +332,16 @@ save(fecal_visitresidual_matrix_nobaseline,
      plasma_visitresidual_matrix_nobaseline,
      outcome_plasma_visitresidual_matrix_nobaseline,
      exposure_plasma,
-     file="../intermediate/metabolomics/included/paper/regress_visitresidual_out_data.RData")
+     file="../intermediate/WGCNA/regress_visitresidual_out_data.RData")
 
-load("../intermediate/metabolomics/included/paper/regress_visitresidual_out_data.RData")
+load("../intermediate/WGCNA/regress_visitresidual_out_data.RData")
 
 ```
 
 
-## 2. WGCNA
+### 2. WGCNA
 
-### 2.1 Helper functions for WGCNA
+#### 2.1 Helper functions for WGCNA
 
 - `orient_eigengenes`: to align the direction of eigengenes with the direction of the module members (for the whole matrix)
 
@@ -536,7 +529,7 @@ build_all_hub_eigengenes <- function(M, module_labels, MEs, kme_threshold = 0.7,
 ```
 
 
-### 2.2 Run WGCNA for fecal untargeted metabolomics
+#### 2.2 Run WGCNA for fecal untargeted metabolomics
 
 ```{r WGCNA pathway fecal, include=T}
 
@@ -586,7 +579,7 @@ fecal_net <- blockwiseModules(
   corType = "bicor",                        
   maxPOutliers = 0.10,
   deepSplit = 4, #default
-  minModuleSize = 10, #10
+  minModuleSize = 10, 
   numericLabels = TRUE,
   saveTOMs = FALSE,
   verbose = 3
@@ -602,9 +595,10 @@ fecal_net_for_km2gcn <- list(
   MEs = fecal_net$MEs
 )
 
-dir.create("../intermediate/metabolomics/included/paper/WGCNA_Kmeans_fecal/", recursive=T)
+dir.create("../intermediate/WGCNA/WGCNA_Kmeans_fecal", recursive=T)
 
 ## --- Run km2gcn ---
+## Fecal WGCNA modules are refined with km2gcn
 fecal_km2gcn_result <- applykM2WGCNA(
   net.label   = "fecal_visitresidual",
   net.file    = fecal_net_for_km2gcn,
@@ -612,7 +606,7 @@ fecal_km2gcn_result <- applykM2WGCNA(
   beta        = fecal_soft_power,
   n.iterations = 20,
   meg         = 20,
-  job.path    = "../intermediate/metabolomics/included/paper/WGCNA_Kmeans_fecal/",   # create this dir first: dir.create("~/dash4d_wgcna_km2gcn/")
+  job.path    = "../intermediate/WGCNA/WGCNA_Kmeans_fecal",   # create this dir first: dir.create("~/dash4d_wgcna_km2gcn/")
   tom.matrix  = NULL,             # saveTOMs=FALSE in your original run, so none precomputed
   net.type    = "signed",
   plot.evolution = TRUE,
@@ -775,7 +769,7 @@ fecal_module_membership_withkme <-
 
 
 write.table(fecal_module_membership_withkme,
-          "../intermediate/metabolomics/included/paper/fecal_WGCNA_membership.tsv",
+          "../intermediate/WGCNA/fecal_WGCNA_membership.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 
@@ -784,7 +778,7 @@ write.table(fecal_module_membership_withkme,
 ```
 
 
-### 2.3 Run WGCNA for plasma untargeted metabolomics
+#### 2.3 Run WGCNA for plasma untargeted metabolomics
 
 ```{r WGCNA pathway plasma, include=T}
 
@@ -852,9 +846,10 @@ plasma_net_for_km2gcn <- list(
   MEs = plasma_net$MEs
 )
 
-dir.create("../intermediate/metabolomics/included/paper/WGCNA_Kmeans_plasma/", recursive=T)
+dir.create("../intermediate/WGCNA/WGCNA_Kmeans_plasma", recursive=T)
 
 ## --- Run km2gcn ---
+## Plasma WGCNA modules are refined with km2gcn
 plasma_km2gcn_result <- applykM2WGCNA(
   net.label   = "plasma_visitresidual",
   net.file    = plasma_net_for_km2gcn,
@@ -862,7 +857,7 @@ plasma_km2gcn_result <- applykM2WGCNA(
   beta        = plasma_soft_power,
   n.iterations = 20,
   meg         = 20,
-  job.path    = "../intermediate/metabolomics/included/paper/WGCNA_Kmeans_plasma/",   # create this dir first: dir.create("~/dash4d_wgcna_km2gcn/")
+  job.path    = "../intermediate/WGCNA/WGCNA_Kmeans_plasma",   
   tom.matrix  = NULL,             # saveTOMs=FALSE in your original run, so none precomputed
   net.type    = "signed",
   plot.evolution = TRUE,
@@ -1025,7 +1020,7 @@ plasma_module_membership_withkme <-
 
 
 write.table(plasma_module_membership_withkme,
-          "../intermediate/metabolomics/included/paper/plasma_WGCNA_membership.tsv",
+          "../intermediate/WGCNA/plasma_WGCNA_membership.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 
@@ -1033,20 +1028,20 @@ write.table(plasma_module_membership_withkme,
 ```
 
 
-## 3. The association between diet and modules
+### 3. The association between diet and modules
 
-### 3.1 Feces
+#### 3.1 Feces
 
 ```{r fecal modules association with diet, include=T}
 
 fecal_metabolites_DASH_df_withanno <- 
-  read.csv("../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_DASH_df_withanno.tsv",
+  read.csv("../intermediate/fecal_metabolites_withunname_DASH_df_withanno.tsv",
            sep="\t",
            header=T,
            row.names = 1)
 
 fecal_metabolites_sodium_df_withanno <- 
-  read.csv("../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_sodium_df_withanno.tsv",
+  read.csv("../intermediate/fecal_metabolites_withunname_sodium_df_withanno.tsv",
            sep="\t",
            header=T,
            row.names = 1)
@@ -1138,34 +1133,29 @@ fecal_WGCNA_sodium_df$sodium_sig_BH <-
   fecal_WGCNA_sodium_df$sodium_pval_BH < 0.05
 
 write.table(fecal_WGCNA_DASH_df,
-          "../intermediate/metabolomics/included/paper/fecal_WGCNA_DASH_df.tsv",
+          "../intermediate/WGCNA/fecal_WGCNA_DASH_df.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 write.table(fecal_WGCNA_sodium_df,
-          "../intermediate/metabolomics/included/paper/fecal_WGCNA_sodium_df.tsv",
+          "../intermediate/WGCNA/fecal_WGCNA_sodium_df.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 
 ```
 
 
-
-6 of 10 fecal modules are significantly associated with DASH4D diet (vs. Comparison) after BH-adjustment, 0 module is associated with sodium level
-
-
-
-### 3.2 Plasma
+#### 3.2 Plasma
 
 ```{r plasma modules association with diet, include=T}
 
 plasma_metabolites_DASH_df_withanno <- 
-  read.csv("../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_DASH_df_withanno.tsv",
+  read.csv("../intermediate/plasma_metabolites_withunname_DASH_df_withanno.tsv",
            sep="\t",
            header=T,
            row.names = 1)
 
 plasma_metabolites_sodium_df_withanno <- 
-  read.csv("../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_sodium_df_withanno.tsv",
+  read.csv("../intermediate/plasma_metabolites_withunname_sodium_df_withanno.tsv",
            sep="\t",
            header=T,
            row.names = 1)
@@ -1258,25 +1248,23 @@ plasma_WGCNA_sodium_df$sodium_sig_BH <-
   plasma_WGCNA_sodium_df$sodium_pval_BH < 0.05
 
 write.table(plasma_WGCNA_DASH_df,
-          "../intermediate/metabolomics/included/paper/plasma_WGCNA_DASH_df.tsv",
+          "../intermediate/WGCNA/plasma_WGCNA_DASH_df.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 write.table(plasma_WGCNA_sodium_df,
-          "../intermediate/metabolomics/included/paper/plasma_WGCNA_sodium_df.tsv",
+          "../intermediate/WGCNA/plasma_WGCNA_sodium_df.tsv",
           sep='\t', row.names=F, quote=F, na="")
 
 
 ```
 
-10 of 28 fecal modules are significantly associated with DASH4D diet (vs. Comparison) after BH-adjustment, 4 modules are associated with sodium level
 
 
-
-## 4. Mediation of metabolites between diet and outcomes (fasting glucose, SBP)
+### 4. Mediation of metabolites between diet and outcomes (fasting glucose, SBP)
 
 Here, we modeled all modules significantly associated with diet jointly. There will be a joint estimate for the overall mediation effect and individual module ACME (interpretation: holding other modules constant, the mediation effect by this module). We used `sem` function in `lavaan` package to model the mediation. 
 
-The 95% Confidence intervals were estimated by 2000 cluster bootstraps. Specifically, we will keep the module membership derived from the original data (unsupervised), then filter the modules for mediation analysis by their association with DASH4D or sodium (FDR-q < 0.05). For each bootstrap, we will bootstrap the individuals, take the residuals for metabolites and outcomes, get eigen-metabolites (PC1) for each module, run SEM mediation get the ML-estimate.
+The Confidence intervals were estimated by 10000 cluster bootstraps. Specifically, we will keep the module membership derived from the original data (unsupervised), then filter the modules for mediation analysis by their association with DASH4D or sodium (FDR-q < 0.05). For each bootstrap, we will bootstrap the individuals, take the residuals for metabolites and outcomes, get eigen-metabolites (PC1) for each module, run SEM mediation get the ML-estimate.
 
 For module $j = 1...i$, the mediator residuals are allowed covary, which accounts for the correlation between modules, we have: 
 
@@ -1293,10 +1281,13 @@ Y &= c X + \sum_{j=1}^{k} b_j M_j + \varepsilon_{2} \\
 \text{Total effect} &= \sum_{j=1}^{k} a_j b_j + c
 \end{align}
 
-### 4.1 Export data for running bootstrap at server
+#### 4.1 Export data for running bootstrap at server
 
 
 ```{r export data for sem (bootstrap before residualization), include=T}
+
+
+dir.create("../intermediate/WGCNA/mediation_bootstrap", recursive=T)
 
 plasma_metadata_withbaseline <-
   plasma_metabo_diet_complete %>%
@@ -1313,6 +1304,7 @@ fecal_metadata_withbaseline <-
          sodium_num = ifelse(sodium == "low sodium", 1, 0))
 
 
+## Module memberships are fixed from the original WGCNA run and selected using BH-significant diet associations before SEM bootstrap
 fecal_DASH_sig_modules_mem <-
   split(
     fecal_module_membership %>% filter(module %in% as.numeric((fecal_WGCNA_DASH_df %>%
@@ -1349,14 +1341,14 @@ plasma_sodium_sig_modules_mem <-
           sep="")
   )
 
-# save(plasma_metadata_withbaseline,
-#      fecal_metadata_withbaseline,
-#      fecal_DASH_sig_modules_mem,
-#      plasma_DASH_sig_modules_mem,
-#      plasma_sodium_sig_modules_mem,
-#      metabo_plasma_withbaseline,
-#      metabo_fecal_withbaseline,
-#      file="../intermediate/metabolomics/included/paper/bootstrap_SEM_data.RData")
+save(plasma_metadata_withbaseline,
+     fecal_metadata_withbaseline,
+     fecal_DASH_sig_modules_mem,
+     plasma_DASH_sig_modules_mem,
+     plasma_sodium_sig_modules_mem,
+     metabo_plasma_withbaseline,
+     metabo_fecal_withbaseline,
+     file="../intermediate/WGCNA/mediation_bootstrap/bootstrap_SEM_data.RData")
 
 
 
@@ -1366,431 +1358,187 @@ plasma_sodium_sig_modules_mem <-
 
 
 
+#### 4.2 Run bootstrap one
+
+The preceding section writes
+`../intermediate/WGCNA/mediation_bootstrap/bootstrap_SEM_data.RData`.
+After this file is generated, submit the standalone
+`DASH4D_metabolomics_SEM_bootstrap.R` script on the HPC cluster. It performs
+subject-level cluster resampling, re-estimates metabolite/outcome residuals,
+recalculates fixed-membership module eigengenes, and refits the joint SEM for
+each replicate. The bootstrap loop itself is sequential; `ncores` is used for
+parallel residualization within replicates. The script uses seed `1234` and
+percentile bootstrap intervals (`boot.ci.type = "perc"`).
+
+The script accepts **eight positional arguments**, in this exact order:
+`sample`, `diet`, `outcome`, `bootstrap_count`, `ncores`, `input_RData`,
+`output_object_name`, `output_RData`. `sample` is `plasma` or `feces` (not
+`fecal`); `diet` is `DASH_num` or `sodium_num`. The fecal sodium combination
+is deliberately rejected by the current code. The outcome column is
+`fb_glucose` or `SBP` in the saved metadata.
+
+The five model configurations and matching results loaded in Section 4.3 are:
+
+| sample | diet | outcome | output object and file |
+|:--|:--|:--|:--|
+| plasma | DASH_num | fb_glucose | `plasma_all_DASH_sem_glucose.RData` (`plasma_all_DASH_sem_glucose`) |
+| plasma | DASH_num | SBP | `plasma_all_DASH_sem_SBP.RData` (`plasma_all_DASH_sem_SBP`) |
+| plasma | sodium_num | SBP | `plasma_all_sodium_sem_SBP.RData` (`plasma_all_sodium_sem_SBP`) |
+| feces | DASH_num | fb_glucose | `fecal_all_DASH_sem_glucose.RData` (`fecal_all_DASH_sem_glucose`) |
+| feces | DASH_num | SBP | `fecal_all_DASH_sem_SBP.RData` (`fecal_all_DASH_sem_SBP`) |
+
+For example, from the repository's `analysis/` directory, the command for
+the plasma DASH/glucose model is:
+
+```bash
+mkdir -p ../intermediate/WGCNA/mediation_bootstrap
+Rscript --vanilla DASH4D_metabolomics_SEM_bootstrap.R \
+  plasma DASH_num fb_glucose 10000 8 \
+  ../intermediate/WGCNA/mediation_bootstrap/bootstrap_SEM_data.RData \
+  plasma_all_DASH_sem_glucose \
+  ../intermediate/WGCNA/mediation_bootstrap/plasma_all_DASH_sem_glucose.RData
+```
+
+`analysis/run_SEM_bootstrap.slurm` is a **draft SLURM array-job example** for
+all five models, not a record of the original HPC commands. Submit it from
+`analysis/` with `sbatch run_SEM_bootstrap.slurm` after creating the output
+and log directories. Set bootstrap count, memory, wall time, cores, R modules,
+and scheduler directives to match the actual cluster and historical analysis.
+Each job writes an `.RData` file consumed by the Section 4.3 table export.
 
 
+#### 4.3 Visualization data
 
+```{r sem-summary-helper, include=FALSE}
+# Reusable export of the joint SEM estimates (display/post-processing only).
+# Keep the same percentile quantiles and module order as the original five blocks.
 
-### 4.2 Visualization
+summarize_joint_sem_bootstrap <- function(sem_result, ind_columns,
+                                          alpha_adj = 0.05/5,
+                                          overall_order = c("Total_effect", "ADE", "Total_joint_ACME")) {
+  raw <- sem_result$boot_raw %>%
+    as.data.frame() %>%
+    mutate(ade = total - total_ind)
+
+  # Explicit ind1:indN selection instead of inferring a new module count.
+  selected <- raw %>%
+    dplyr::select(c(total_ind, ade, total, dplyr::all_of(ind_columns)))
+  lower <- selected %>% apply(2, function(x) quantile(x, alpha_adj/2))
+  upper <- selected %>% apply(2, function(x) quantile(x, 1 - alpha_adj/2))
+
+  overall <- sem_result$summary %>%
+    filter(effect != "Prop_mediated") %>%
+    mutate(row_label = effect, group = "Overall")
+  overall$ci.lower <- lower[c('total_ind', 'ade', 'total')]
+  overall$ci.upper <- upper[c('total_ind', 'ade', 'total')]
+
+  by_module <- sem_result$module_results %>%
+    filter(effect == "ACME") %>%
+    mutate(row_label = module, group = "Module-specific ACME")
+  module_order <- sem_result$module_results %>%
+    filter(effect == "ACME") %>%
+    arrange(est) %>% pull(module)
+  n_modules <- length(module_order)
+  by_module$ci.lower <- lower[paste("ind", 1:n_modules, sep="")]
+  by_module$ci.upper <- upper[paste("ind", 1:n_modules, sep="")]
+
+  row_levels <- c(overall_order, "", module_order)
+  bind_rows(overall, by_module) %>%
+    mutate(row_label = factor(row_label, levels = row_levels))
+}
+```
+
 
 The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and fasting glucose 
-```{r plasma-sem-joint-all-DASH-glucose, include=T, fig.width=12, fig.height=8}
+```{r plasma-sem-joint-all-DASH-glucose, include=T}
 
-load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_DASH_sem_glucose.RData")
+load("../intermediate/WGCNA/mediation_bootstrap/plasma_all_DASH_sem_glucose.RData")
 
-overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
-
-alpha_adj <- 0.05/5
-
-
-plasma_all_DASH_sem_glucose_boot_raw <-
-  plasma_all_DASH_sem_glucose$boot_raw %>% 
-     as.data.frame() %>% 
-     mutate(ade = total - total_ind)
-
-plasma_all_DASH_sem_glucose_boot_raw_ofinterest <-
-  plasma_all_DASH_sem_glucose_boot_raw %>% 
-  dplyr::select(c(total_ind, ade, total, ind1:ind13))
-
-plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, alpha_adj/2))
-
-plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, 1- alpha_adj/2))
-
-
-plasma_all_DASH_glucose_sem_joint_summary <-
-  plasma_all_DASH_sem_glucose$summary %>%
-  filter(effect != "Prop_mediated") %>%
-  mutate(row_label = effect, group="Overall")
-
-plasma_all_DASH_glucose_sem_joint_summary$ci.lower <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
-
-plasma_all_DASH_glucose_sem_joint_summary$ci.upper <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
-
-
-
-plasma_all_DASH_glucose_sem_joint_ind <-
-  plasma_all_DASH_sem_glucose$module_results %>%
-  filter(effect == "ACME") %>%
-  mutate(row_label = module,          
-         group = "Module-specific ACME")
-
-plasma_all_DASH_glucose_sem_joint_module_order  <- 
-  plasma_all_DASH_sem_glucose$module_results %>%
-  filter(effect == "ACME") %>%
-  arrange(est) %>% pull(module)
-
-plasma_all_DASH_glucose_sem_joint_n_modules <- 
-  length(plasma_all_DASH_glucose_sem_joint_module_order)
-
-plasma_all_DASH_glucose_sem_joint_ind$ci.lower <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_lb[
-    paste("ind", 1:plasma_all_DASH_glucose_sem_joint_n_modules,sep="")
-    ]
-
-plasma_all_DASH_glucose_sem_joint_ind$ci.upper <-
-  plasma_all_DASH_sem_glucose_boot_raw_ofinterest_ub[
-    paste("ind", 1:plasma_all_DASH_glucose_sem_joint_n_modules,sep="")
-    ]
-
-
-
-plasma_all_DASH_glucose_sem_joint_row_levels <- 
-  c(overall_order, "", plasma_all_DASH_glucose_sem_joint_module_order)
-
-plasma_all_DASH_glucose_sem_joint_df <-
-  bind_rows(plasma_all_DASH_glucose_sem_joint_summary,
-            plasma_all_DASH_glucose_sem_joint_ind) %>%
-  mutate(row_label = factor(row_label,
-                            levels = plasma_all_DASH_glucose_sem_joint_row_levels))
+plasma_all_DASH_glucose_sem_joint_df <- summarize_joint_sem_bootstrap(
+  plasma_all_DASH_sem_glucose,
+  ind_columns = paste0("ind", 1:13),
+  alpha_adj = 0.05/5, overall_order = c("Total_effect", "ADE", "Total_joint_ACME")
+)
 
 write.table(plasma_all_DASH_glucose_sem_joint_df,
-          "../intermediate/metabolomics/included/paper/plasma_all_DASH_glucose_sem_joint_df.tsv",
-          sep='\t', row.names=F, quote=F, na="")
-
-
-
+  "../intermediate/WGCNA/mediation_bootstrap/plasma_all_DASH_glucose_sem_joint_df.tsv",
+  sep="\t", row.names=F, quote=F, na="")
 
 ```
 
 The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and SBP
 ```{r plasma-sem-joint-all-DASH-SBP, include=T, fig.width=12, fig.height=8}
 
-load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_DASH_sem_SBP.RData")
+load("../intermediate/WGCNA/mediation_bootstrap/plasma_all_DASH_sem_SBP.RData")
 
-overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
-
-
-plasma_all_DASH_sem_SBP_boot_raw <-
-  plasma_all_DASH_sem_SBP$boot_raw %>% 
-     as.data.frame() %>% 
-     mutate(ade = total - total_ind)
-
-plasma_all_DASH_sem_SBP_boot_raw_ofinterest <-
-  plasma_all_DASH_sem_SBP_boot_raw %>% 
-  dplyr::select(c(total_ind, ade, total, ind1:ind13))
-
-plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, alpha_adj/2))
-
-plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, 1- alpha_adj/2))
-
-
-plasma_all_DASH_SBP_sem_joint_summary <-
-  plasma_all_DASH_sem_SBP$summary %>%
-  filter(effect != "Prop_mediated") %>%
-  mutate(row_label = effect, group="Overall")
-
-plasma_all_DASH_SBP_sem_joint_summary$ci.lower <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
-
-plasma_all_DASH_SBP_sem_joint_summary$ci.upper <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
-
-
-
-plasma_all_DASH_SBP_sem_joint_ind <-
-  plasma_all_DASH_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  mutate(row_label = module,          
-         group = "Module-specific ACME")
-
-plasma_all_DASH_SBP_sem_joint_module_order  <- 
-  plasma_all_DASH_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  arrange(est) %>% pull(module)
-
-plasma_all_DASH_SBP_sem_joint_n_modules <- 
-  length(plasma_all_DASH_SBP_sem_joint_module_order)
-
-plasma_all_DASH_SBP_sem_joint_ind$ci.lower <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_lb[
-    paste("ind", 1:plasma_all_DASH_SBP_sem_joint_n_modules,sep="")
-    ]
-
-plasma_all_DASH_SBP_sem_joint_ind$ci.upper <-
-  plasma_all_DASH_sem_SBP_boot_raw_ofinterest_ub[
-    paste("ind", 1:plasma_all_DASH_SBP_sem_joint_n_modules,sep="")
-    ]
-
-
-
-plasma_all_DASH_SBP_sem_joint_row_levels <- 
-  c(overall_order, "", plasma_all_DASH_SBP_sem_joint_module_order)
-
-plasma_all_DASH_SBP_sem_joint_df <-
-  bind_rows(plasma_all_DASH_SBP_sem_joint_summary,
-            plasma_all_DASH_SBP_sem_joint_ind) %>%
-  mutate(row_label = factor(row_label,
-                            levels = plasma_all_DASH_SBP_sem_joint_row_levels))
-
+plasma_all_DASH_SBP_sem_joint_df <- summarize_joint_sem_bootstrap(
+  plasma_all_DASH_sem_SBP,
+  ind_columns = paste0("ind", 1:13),
+  alpha_adj = 0.05/5, overall_order = c("Total_effect", "ADE", "Total_joint_ACME")
+)
 
 write.table(plasma_all_DASH_SBP_sem_joint_df,
-          "../intermediate/metabolomics/included/paper/plasma_all_DASH_SBP_sem_joint_df.tsv",
-          sep='\t', row.names=F, quote=F, na="")
-
-
+  "../intermediate/WGCNA/mediation_bootstrap/plasma_all_DASH_SBP_sem_joint_df.tsv",
+  sep="\t", row.names=F, quote=F, na="")
 
 ```
 
 The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between sodium and SBP
 ```{r plasma-sem-joint-all-sodium-SBP, include=T, fig.width=12, fig.height=8}
 
-load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/plasma_all_sodium_sem_SBP.RData")
+load("../intermediate/WGCNA/mediation_bootstrap/plasma_all_sodium_sem_SBP.RData")
 
-overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
-
-
-plasma_all_sodium_sem_SBP_boot_raw <-
-  plasma_all_sodium_sem_SBP$boot_raw %>% 
-     as.data.frame() %>% 
-     mutate(ade = total - total_ind)
-
-plasma_all_sodium_sem_SBP_boot_raw_ofinterest <-
-  plasma_all_sodium_sem_SBP_boot_raw %>% 
-  dplyr::select(c(total_ind, ade, total, ind1:ind11))
-
-plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, alpha_adj/2))
-
-plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, 1- alpha_adj/2))
-
-
-plasma_all_sodium_SBP_sem_joint_summary <-
-  plasma_all_sodium_sem_SBP$summary %>%
-  filter(effect != "Prop_mediated") %>%
-  mutate(row_label = effect, group="Overall")
-
-plasma_all_sodium_SBP_sem_joint_summary$ci.lower <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
-
-plasma_all_sodium_SBP_sem_joint_summary$ci.upper <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
-
-
-
-plasma_all_sodium_SBP_sem_joint_ind <-
-  plasma_all_sodium_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  mutate(row_label = module,          
-         group = "Module-specific ACME")
-
-plasma_all_sodium_SBP_sem_joint_module_order  <- 
-  plasma_all_sodium_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  arrange(est) %>% pull(module)
-
-plasma_all_sodium_SBP_sem_joint_n_modules <- 
-  length(plasma_all_sodium_SBP_sem_joint_module_order)
-
-plasma_all_sodium_SBP_sem_joint_ind$ci.lower <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_lb[
-    paste("ind", 1:plasma_all_sodium_SBP_sem_joint_n_modules,sep="")
-    ]
-
-plasma_all_sodium_SBP_sem_joint_ind$ci.upper <-
-  plasma_all_sodium_sem_SBP_boot_raw_ofinterest_ub[
-    paste("ind", 1:plasma_all_sodium_SBP_sem_joint_n_modules,sep="")
-    ]
-
-
-
-plasma_all_sodium_SBP_sem_joint_row_levels <- 
-  c(overall_order, "", plasma_all_sodium_SBP_sem_joint_module_order)
-
-plasma_all_sodium_SBP_sem_joint_df <-
-  bind_rows(plasma_all_sodium_SBP_sem_joint_summary,
-            plasma_all_sodium_SBP_sem_joint_ind) %>%
-  mutate(row_label = factor(row_label,
-                            levels = plasma_all_sodium_SBP_sem_joint_row_levels))
+plasma_all_sodium_SBP_sem_joint_df <- summarize_joint_sem_bootstrap(
+  plasma_all_sodium_sem_SBP,
+  ind_columns = paste0("ind", 1:11),
+  alpha_adj = 0.05/5, overall_order = c("Total_effect", "ADE", "Total_joint_ACME")
+)
 
 write.table(plasma_all_sodium_SBP_sem_joint_df,
-          "../intermediate/metabolomics/included/paper/plasma_all_sodium_SBP_sem_joint_df.tsv",
-          sep='\t', row.names=F, quote=F, na="")
-
-
+  "../intermediate/WGCNA/mediation_bootstrap/plasma_all_sodium_SBP_sem_joint_df.tsv",
+  sep="\t", row.names=F, quote=F, na="")
 
 ```
 
 The joint mediation effect of fecal metabolites modules and partial mediation effect of each module between DASH4D diet and fasting glucose 
 ```{r fecal-sem-joint-all-DASH-glucose, include=T, fig.width=12, fig.height=8}
 
-load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/fecal_all_DASH_sem_glucose.RData")
+load("../intermediate/WGCNA/mediation_bootstrap/fecal_all_DASH_sem_glucose.RData")
 
-overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
-
-
-fecal_all_DASH_sem_glucose_boot_raw <-
-  fecal_all_DASH_sem_glucose$boot_raw %>% 
-     as.data.frame() %>% 
-     mutate(ade = total - total_ind)
-
-fecal_all_DASH_sem_glucose_boot_raw_ofinterest <-
-  fecal_all_DASH_sem_glucose_boot_raw %>% 
-  dplyr::select(c(total_ind, ade, total, ind1:ind14))
-
-fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, alpha_adj/2))
-
-fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, 1- alpha_adj/2))
-
-
-fecal_all_DASH_glucose_sem_joint_summary <-
-  fecal_all_DASH_sem_glucose$summary %>%
-  filter(effect != "Prop_mediated") %>%
-  mutate(row_label = effect, group="Overall")
-
-fecal_all_DASH_glucose_sem_joint_summary$ci.lower <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
-
-fecal_all_DASH_glucose_sem_joint_summary$ci.upper <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
-
-
-
-fecal_all_DASH_glucose_sem_joint_ind <-
-  fecal_all_DASH_sem_glucose$module_results %>%
-  filter(effect == "ACME") %>%
-  mutate(row_label = module,          
-         group = "Module-specific ACME")
-
-fecal_all_DASH_glucose_sem_joint_module_order  <- 
-  fecal_all_DASH_sem_glucose$module_results %>%
-  filter(effect == "ACME") %>%
-  arrange(est) %>% pull(module)
-
-fecal_all_DASH_glucose_sem_joint_n_modules <- 
-  length(fecal_all_DASH_glucose_sem_joint_module_order)
-
-fecal_all_DASH_glucose_sem_joint_ind$ci.lower <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_lb[
-    paste("ind", 1:fecal_all_DASH_glucose_sem_joint_n_modules,sep="")
-    ]
-
-fecal_all_DASH_glucose_sem_joint_ind$ci.upper <-
-  fecal_all_DASH_sem_glucose_boot_raw_ofinterest_ub[
-    paste("ind", 1:fecal_all_DASH_glucose_sem_joint_n_modules,sep="")
-    ]
-
-
-
-fecal_all_DASH_glucose_sem_joint_row_levels <- 
-  c(overall_order, "", fecal_all_DASH_glucose_sem_joint_module_order)
-
-fecal_all_DASH_glucose_sem_joint_df <-
-  bind_rows(fecal_all_DASH_glucose_sem_joint_summary,
-            fecal_all_DASH_glucose_sem_joint_ind) %>%
-  mutate(row_label = factor(row_label,
-                            levels = fecal_all_DASH_glucose_sem_joint_row_levels))
-
+fecal_all_DASH_glucose_sem_joint_df <- summarize_joint_sem_bootstrap(
+  fecal_all_DASH_sem_glucose,
+  ind_columns = paste0("ind", 1:14),
+  alpha_adj = 0.05/5, overall_order = c("Total_effect", "ADE", "Total_joint_ACME")
+)
 
 write.table(fecal_all_DASH_glucose_sem_joint_df,
-          "../intermediate/metabolomics/included/paper/fecal_all_DASH_glucose_sem_joint_df.tsv",
-          sep='\t', row.names=F, quote=F, na="")
-
+  "../intermediate/WGCNA/mediation_bootstrap/fecal_all_DASH_glucose_sem_joint_df.tsv",
+  sep="\t", row.names=F, quote=F, na="")
 
 ```
 
 The joint mediation effect of plasma metabolites modules and partial mediation effect of each module between DASH4D diet and SBP
 ```{r fecal-sem-joint-all-DASH-SBP, include=T, fig.width=12, fig.height=8}
 
-load("../intermediate/metabolomics/included/paper/WGCNA_kmeansclustering_mediation/fecal_all_DASH_sem_SBP.RData")
 
-overall_order <- c("Total_effect", "ADE", "Total_joint_ACME")
+load("../intermediate/WGCNA/mediation_bootstrap/fecal_all_DASH_sem_SBP.RData")
 
-
-fecal_all_DASH_sem_SBP_boot_raw <-
-  fecal_all_DASH_sem_SBP$boot_raw %>% 
-     as.data.frame() %>% 
-     mutate(ade = total - total_ind)
-
-fecal_all_DASH_sem_SBP_boot_raw_ofinterest <-
-  fecal_all_DASH_sem_SBP_boot_raw %>% 
-  dplyr::select(c(total_ind, ade, total, ind1:ind14))
-
-fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, alpha_adj/2))
-
-fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest %>% 
-     apply(2, function(x) quantile(x, 1- alpha_adj/2))
-
-
-fecal_all_DASH_SBP_sem_joint_summary <-
-  fecal_all_DASH_sem_SBP$summary %>%
-  filter(effect != "Prop_mediated") %>%
-  mutate(row_label = effect, group="Overall")
-
-fecal_all_DASH_SBP_sem_joint_summary$ci.lower <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb[c('total_ind', 'ade', 'total')]
-
-fecal_all_DASH_SBP_sem_joint_summary$ci.upper <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub[c('total_ind', 'ade', 'total')]
-
-
-
-fecal_all_DASH_SBP_sem_joint_ind <-
-  fecal_all_DASH_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  mutate(row_label = module,          
-         group = "Module-specific ACME")
-
-fecal_all_DASH_SBP_sem_joint_module_order  <- 
-  fecal_all_DASH_sem_SBP$module_results %>%
-  filter(effect == "ACME") %>%
-  arrange(est) %>% pull(module)
-
-fecal_all_DASH_SBP_sem_joint_n_modules <- 
-  length(fecal_all_DASH_SBP_sem_joint_module_order)
-
-fecal_all_DASH_SBP_sem_joint_ind$ci.lower <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_lb[
-    paste("ind", 1:fecal_all_DASH_SBP_sem_joint_n_modules,sep="")
-    ]
-
-fecal_all_DASH_SBP_sem_joint_ind$ci.upper <-
-  fecal_all_DASH_sem_SBP_boot_raw_ofinterest_ub[
-    paste("ind", 1:fecal_all_DASH_SBP_sem_joint_n_modules,sep="")
-    ]
-
-
-
-fecal_all_DASH_SBP_sem_joint_row_levels <- 
-  c(overall_order, "", fecal_all_DASH_SBP_sem_joint_module_order)
-
-fecal_all_DASH_SBP_sem_joint_df <-
-  bind_rows(fecal_all_DASH_SBP_sem_joint_summary,
-            fecal_all_DASH_SBP_sem_joint_ind) %>%
-  mutate(row_label = factor(row_label,
-                            levels = fecal_all_DASH_SBP_sem_joint_row_levels))
-
+fecal_all_DASH_SBP_sem_joint_df <- summarize_joint_sem_bootstrap(
+  fecal_all_DASH_sem_SBP,
+  ind_columns = paste0("ind", 1:14),
+  alpha_adj = 0.05/5, overall_order = c("Total_effect", "ADE", "Total_joint_ACME")
+)
 
 write.table(fecal_all_DASH_SBP_sem_joint_df,
-          "../intermediate/metabolomics/included/paper/fecal_all_DASH_SBP_sem_joint_df.tsv",
-          sep='\t', row.names=F, quote=F, na="")
-
-
+  "../intermediate/WGCNA/mediation_bootstrap/fecal_all_DASH_SBP_sem_joint_df.tsv",
+  sep="\t", row.names=F, quote=F, na="")
 
 ```
 
 
 
 
-```{r export network, include=F, eval=F}
+```{r export network, include=T, eval=T}
 
 # =============================================================================
 # WGCNA Network Export: igraph-based, fully scripted/reproducible
@@ -1968,9 +1716,9 @@ build_metabolite_network <- function(adj_matrix,
 
 
 
-```{r export plasma modules, include=F, eval=F}
+```{r export plasma modules, include=T, eval=T}
 
-
+dir.create("../intermediate/WGCNA/networks/plasma_module", recursive = T)
 
 for (module in (1:max(plasma_module_membership$module))){
   
@@ -2001,7 +1749,7 @@ for (module in (1:max(plasma_module_membership$module))){
   
   
   write.table(temp_g_edges,
-              paste("../intermediate/metabolomics/included/paper/plasma_module",
+              paste("../intermediate/WGCNA/networks/plasma_module/plasma_module",
                     module, "_edges_raw.tsv", sep=""),
               sep='\t', row.names=F, quote=F, na="")
   
@@ -2010,7 +1758,7 @@ for (module in (1:max(plasma_module_membership$module))){
     rename(id = name)
 
   write.table(temp_g_nodes,
-              paste("../intermediate/metabolomics/included/paper/plasma_module",
+              paste("../intermediate/WGCNA/networks/plasma_module/plasma_module",
                     module, "_nodes_raw.tsv", sep=""),
             sep='\t', row.names=F, quote=F, na="")
 
@@ -2024,9 +1772,9 @@ for (module in (1:max(plasma_module_membership$module))){
 ```
 
 
-```{r export fecal modules, include=F, eval=F}
+```{r export fecal modules, include=T, eval=T}
 
-
+dir.create("../intermediate/WGCNA/networks/fecal_module", recursive = T)
 
 for (module in (1:max(fecal_module_membership$module))){
   
@@ -2057,7 +1805,7 @@ for (module in (1:max(fecal_module_membership$module))){
   
   
   write.table(temp_g_edges,
-              paste("../intermediate/metabolomics/included/paper/fecal_module",
+              paste("../intermediate/WGCNA/networks/fecal_module/fecal_module",
                     module, "_edges_raw.tsv", sep=""),
               sep='\t', row.names=F, quote=F, na="")
   
@@ -2066,7 +1814,7 @@ for (module in (1:max(fecal_module_membership$module))){
     rename(id = name)
 
   write.table(temp_g_nodes,
-              paste("../intermediate/metabolomics/included/paper/fecal_module",
+              paste("../intermediate/WGCNA/networks/fecal_module/fecal_module",
                     module, "_nodes_raw.tsv", sep=""),
             sep='\t', row.names=F, quote=F, na="")
 
@@ -2080,16 +1828,58 @@ for (module in (1:max(fecal_module_membership$module))){
 ```
 
 
+## Software environment
 
+Run this chunk in the R session used for this analysis. Versions cannot be
+inferred from an archive; the files appear only after the chunk executes.
 
+```{r environment-info, include=FALSE}
+# Output directory (separate Rmd subfolders prevent overwriting each other)
+env_dir <- "../environment/mediation"
+dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
 
+# Full R session information
+writeLines(
+  capture.output(sessionInfo()),
+  file.path(env_dir, "R_sessionInfo.txt")
+)
 
+# Versions of all loaded R packages
+pkgs <- sort(loadedNamespaces())
 
+pkg_versions <- data.frame(
+  Package = pkgs,
+  Version = vapply(
+    pkgs,
+    function(pkg) as.character(packageVersion(pkg)),
+    character(1)
+  )
+)
 
+write.csv(
+  pkg_versions,
+  file.path(env_dir, "R_package_versions.csv"),
+  row.names = FALSE
+)
 
-
-
-
-
-
-
+# Record provenance for the patched km2gcn installation, when available.
+# Package version alone does not identify the modified source commit.
+km_desc <- packageDescription("km2gcn")
+remote_fields <- c("RemoteType", "RemoteHost", "RemoteUsername", "RemoteRepo",
+                   "RemoteRef", "RemoteSha", "GithubUsername", "GithubRepo",
+                   "GithubSHA1", "Built")
+km_provenance <- data.frame(
+  Field = c("Package", "Version", "Declared_source_fork", "Original_upstream",
+            remote_fields),
+  Value = c("km2gcn", as.character(packageVersion("km2gcn")),
+            "https://github.com/Barry-Xiao/km2gcn",
+            "https://github.com/juanbot/km2gcn",
+            vapply(remote_fields, function(f) {
+              val <- km_desc[[f]]
+              if (is.null(val)) NA_character_ else as.character(val)[1]
+            }, character(1)))
+)
+write.csv(km_provenance,
+          file.path(env_dir, "km2gcn_installed_provenance.csv"),
+          row.names = FALSE)
+```

@@ -94,6 +94,10 @@ prepare_block <- function(df, DASHcomp=TRUE) {
 
 ```
 
+### 1. Data loading and pre-process
+
+#### 1.1 load pre-processed data and annotation 
+
 ```{r read metabo intermediate data, include=T}
 
 ## file path
@@ -129,9 +133,9 @@ plasma_metabo_anno <- read.delim2(INTERMEDIATE_PLASMA_ANNO,
 
 ```
 
+#### 1.2 log2 transformation
 
-
-```{r PCA data-prepare, include=T}
+```{r data-prepare, include=T}
 
 
 ## metadata with baseline
@@ -179,9 +183,8 @@ summary(metabo_plasma_withbaseline %>% apply(2,sd))
 
 ```
 
+#### 1.3 check ICC
 
-
-## ICC distribution
 ```{r icc distribution, include=T}
 
 calculate_icc_matrix <- function(mat, id_vec, n_cores = detectCores() - 1) {
@@ -290,6 +293,9 @@ summary(plasma_icc)
 ```
 
 
+### 2. Univariate analysis
+
+#### 2.1 Fecal 
 
 ```{r univariate raw metabolomics data fecal, include=T}
 
@@ -302,6 +308,9 @@ fecal_metabolites <- colnames(metabo_fecal_withbaseline)
 metabo_fecal_nobaseline <-
   metabo_fecal_withbaseline[!str_detect(rownames(metabo_fecal_withbaseline),"(PRI)|(SV3)"),]
 
+
+## For fecal metabolites, compare DASH4D versus comparison using 1st/99th-percentile winsorization
+## a participant random-intercept mixed model, adjust for feeding period
 
 fecal_metabolites_DASH_list <- 
   bplapply(fecal_metabolites,
@@ -358,6 +367,9 @@ fecal_metabolites_DASH_df_withanno <-
 
 register(MulticoreParam(detectCores() - 1))
 
+## For fecal metabolites, compare lower versus higher sodium using 1st/99th-percentile winsorization
+## a participant random-intercept mixed model, adjust for feeding period
+
 fecal_metabolites_sodium_list <- 
   bplapply(fecal_metabolites,
            function(met){
@@ -412,67 +424,16 @@ fecal_metabolites_sodium_df_withanno <-
 
 
 write.table(fecal_metabolites_DASH_df_withanno,
-            "../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+            "../intermediate/fecal_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
 
 write.table(fecal_metabolites_sodium_df_withanno,
-            "../intermediate/metabolomics/included/paper/fecal_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+            "../intermediate/fecal_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
 
 
 ```
 
 
-```{r fecal interaction, include=T}
-
-
-register(MulticoreParam(detectCores() - 1))
-
-
-fecal_metabolites_DASH_interaction_list <- 
-  bplapply(fecal_metabolites,
-           function(met){
-             log_value = metabo_fecal_nobaseline[,met]
-             ## winsorizing
-             upper_cap = quantile(log_value,0.99)
-             lower_cap = quantile(log_value,0.01)
-             
-             log_value_winsorizing = case_when(log_value < upper_cap &
-                                               log_value > lower_cap ~ log_value,
-                                               log_value >= upper_cap ~ upper_cap,
-                                               log_value <= lower_cap ~ lower_cap)
-             temp_model <- 
-               lmer(data=fecal_metabo_diet %>% filter(diet != "baseline"),
-                    log_value_winsorizing ~ diet + visit + (1|pptid),
-                    REML=FALSE,
-                    control=lmerControl(optimizer="bobyqa")
-                    )
-             temp_marginalmeans <- emmeans(temp_model, ~ diet,
-                                           lmer.df ="satterthwaite")
-             
-             temp_mean_sum <- summary(
-               contrast(temp_marginalmeans,
-                        method=list("DASH diet vs Comparison diet" = c(1,-1,-1,1)
-                        )
-                        )
-               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
-                            ub = estimate + qt(0.975, df=df)*SE) 
-             
-             data.frame(
-               metabo_id = met,
-               "interact_pval" = temp_mean_sum[1,6]
-              )
-             }
-           )
-
-fecal_metabolites_DASH_interaction_df <- bind_rows(fecal_metabolites_DASH_interaction_list)
-
-fecal_metabolites_DASH_interaction_df$p.adj <- 
-  p.adjust(fecal_metabolites_DASH_interaction_df$interact_pval,
-           method="BH")
-
-```
-
-
-
+#### 2.2 Plasma
 
 ```{r univariate raw metabolomics data plasma, include=T}
 
@@ -485,6 +446,9 @@ plasma_metabolites <- colnames(metabo_plasma_withbaseline)
 metabo_plasma_nobaseline <-
   metabo_plasma_withbaseline[!str_detect(rownames(metabo_plasma_withbaseline),"(PRI)|(SV3)"),]
 
+
+## For plasma metabolites, compare DASH4D versus comparison using 1st/99th-percentile winsorization
+## a participant random-intercept mixed model, adjust for feeding period
 
 plasma_metabolites_DASH_list <- 
   bplapply(plasma_metabolites,
@@ -541,6 +505,10 @@ plasma_metabolites_DASH_df_withanno <-
 
 register(MulticoreParam(detectCores() - 1))
 
+
+## For plasma metabolites, compare lower versus higher sodium using 1st/99th-percentile winsorization
+## a participant random-intercept mixed model, adjust for feeding period
+
 plasma_metabolites_sodium_list <- 
   bplapply(plasma_metabolites,
            function(met){
@@ -595,67 +563,19 @@ plasma_metabolites_sodium_df_withanno <-
 
 
 write.table(plasma_metabolites_DASH_df_withanno,
-            "../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+            "../intermediate/plasma_metabolites_withunname_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
 
 write.table(plasma_metabolites_sodium_df_withanno,
-            "../intermediate/metabolomics/included/paper/plasma_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+            "../intermediate/plasma_metabolites_withunname_sodium_df_withanno.tsv", sep="\t", quote=F, row.names=F)
 
 
 ```
 
 
-```{r plasma interaction, include=T}
-
-
-register(MulticoreParam(detectCores() - 1))
-
-
-plasma_metabolites_DASH_interaction_list <- 
-  bplapply(plasma_metabolites,
-           function(met){
-             log_value = metabo_plasma_nobaseline[,met]
-             ## winsorizing
-             upper_cap = quantile(log_value,0.99)
-             lower_cap = quantile(log_value,0.01)
-             
-             log_value_winsorizing = case_when(log_value < upper_cap &
-                                               log_value > lower_cap ~ log_value,
-                                               log_value >= upper_cap ~ upper_cap,
-                                               log_value <= lower_cap ~ lower_cap)
-             temp_model <- 
-               lmer(data=plasma_metabo_diet %>% filter(diet != "baseline"),
-                    log_value_winsorizing ~ diet + visit + (1|pptid),
-                    REML=FALSE,
-                    control=lmerControl(optimizer="bobyqa")
-                    )
-             temp_marginalmeans <- emmeans(temp_model, ~ diet,
-                                           lmer.df ="satterthwaite")
-             
-             temp_mean_sum <- summary(
-               contrast(temp_marginalmeans,
-                        method=list("DASH diet vs Comparison diet" = c(1,-1,-1,1)
-                        )
-                        )
-               ) %>% mutate(lb = estimate - qt(0.975, df=df)*SE,
-                            ub = estimate + qt(0.975, df=df)*SE) 
-             
-             data.frame(
-               metabo_id = met,
-               "interact_pval" = temp_mean_sum[1,6]
-              )
-             }
-           )
-
-plasma_metabolites_DASH_interaction_df <- bind_rows(plasma_metabolites_DASH_interaction_list)
-
-plasma_metabolites_DASH_interaction_df$p.adj <- 
-  p.adjust(plasma_metabolites_DASH_interaction_df$interact_pval,
-           method="BH")
-
-```
-
+#### 2.3 Overlapping significant metabolites
 
 ```{r overlapping significant, include=T}
+
 
 overlapping_sig <- 
   intersect(plasma_metabolites_DASH_df %>% pull('metabo_id'),
@@ -681,15 +601,16 @@ overlapping_sig_df <-
     arrange(SUPER_PATHWAY, SUB_PATHWAY)
     
 write.table(overlapping_sig_df,
-            "../intermediate/metabolomics/included/paper/overlapping_sig_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
+            "../intermediate/overlapping_sig_DASH_df_withanno.tsv", sep="\t", quote=F, row.names=F)
 
 
 
 ```
 
+### 3. GSEA analysis
 
+#### 3.1 prepare pathway data usign SUB_PATHWAY
 
-## Prepare pathway data
 ```{r prepare pathway data, include=T}
 
 
@@ -711,8 +632,9 @@ plasma_pathway_data <-
 ```
 
 
+#### 3.2 fecal DASH
 
-## GSEA
+
 ```{r GSEA - fecal - DASH, include=T}
 
 fecal_DASH_ranked_metabo <-
@@ -723,6 +645,7 @@ fecal_DASH_ranked_metabo <-
   { setNames(.$t, .$metabo_id) }
 
 
+## GSEA ranks metabolites by the mixed-model t statistic and tests annotated subpathways (minimum set size 10; BH adjustment)
 fecal_DASH_GSEA <- GSEA(
   geneList = fecal_DASH_ranked_metabo,
   TERM2GENE = fecal_pathway_data,
@@ -746,12 +669,13 @@ fecal_DASH_GSEA_res_withmajor <-
 
 
 write.table(fecal_DASH_GSEA_res_withmajor,
-            "../intermediate/metabolomics/included/paper/fecal_DASH_GSEA_res.tsv",
+            "../intermediate/fecal_DASH_GSEA_res.tsv",
             sep="\t", row.names=F, quote=F)
 
 
 ```
 
+#### 3.3 fecal sodium
 
 ```{r GSEA - fecal - sodium, include=T}
 
@@ -763,6 +687,7 @@ fecal_sodium_ranked_metabo <-
   { setNames(.$t, .$metabo_id) }
 
 
+## GSEA ranks metabolites by the mixed-model t statistic and tests annotated subpathways (minimum set size 10; BH adjustment)
 fecal_sodium_GSEA <- GSEA(
   geneList = fecal_sodium_ranked_metabo,
   TERM2GENE = fecal_pathway_data,
@@ -786,11 +711,12 @@ fecal_sodium_GSEA_res_withmajor <-
           by.x='ID', by.y='SUB_PATHWAY', all.x=T)
 
 write.table(fecal_sodium_GSEA_res_withmajor,
-            "../intermediate/metabolomics/included/paper/fecal_sodium_GSEA_res.tsv",
+            "../intermediate/fecal_sodium_GSEA_res.tsv",
             sep="\t", row.names=F, quote=F)
 
 ```
 
+#### 3.4 plasma DASH
 
 ```{r GSEA - plasma - DASH, include=T}
 
@@ -802,6 +728,7 @@ plasma_DASH_ranked_metabo <-
   { setNames(.$t, .$metabo_id) }
 
 
+## GSEA ranks metabolites by the mixed-model t statistic and tests annotated subpathways (minimum set size 10; BH adjustment)
 plasma_DASH_GSEA <- GSEA(
   geneList = plasma_DASH_ranked_metabo,
   TERM2GENE = plasma_pathway_data,
@@ -825,11 +752,13 @@ plasma_DASH_GSEA_res_withmajor <-
           by.x='ID', by.y='SUB_PATHWAY', all.x=T)
 
 write.table(plasma_DASH_GSEA_res_withmajor,
-            "../intermediate/metabolomics/included/paper/plasma_DASH_GSEA_res.tsv",
+            "../intermediate/plasma_DASH_GSEA_res.tsv",
             sep="\t", row.names=F, quote=F)
 
 
 ```
+
+#### 3.5 plasma sodium
 
 ```{r GSEA - plasma - sodium, include=T}
 
@@ -841,6 +770,7 @@ plasma_sodium_ranked_metabo <-
   { setNames(.$t, .$metabo_id) }
 
 
+## GSEA ranks metabolites by the mixed-model t statistic and tests annotated subpathways (minimum set size 10; BH adjustment)
 plasma_sodium_GSEA <- GSEA(
   geneList = plasma_sodium_ranked_metabo,
   TERM2GENE = plasma_pathway_data,
@@ -864,11 +794,43 @@ plasma_sodium_GSEA_res_withmajor <-
           by.x='ID', by.y='SUB_PATHWAY', all.x=T)
 
 write.table(plasma_sodium_GSEA_res_withmajor,
-            "../intermediate/metabolomics/included/paper/plasma_sodium_GSEA_res.tsv",
+            "../intermediate/plasma_sodium_GSEA_res.tsv",
             sep="\t", row.names=F, quote=F)
 
 ```
 
 
+## Software environment
 
+Run this chunk in the R session used for this analysis. Versions cannot be
+inferred from an archive; the files appear only after the chunk executes.
 
+```{r environment-info, include=FALSE}
+# Output directory (separate Rmd subfolders prevent overwriting each other)
+env_dir <- "../environment/analysis"
+dir.create(env_dir, recursive = TRUE, showWarnings = FALSE)
+
+# Full R session information
+writeLines(
+  capture.output(sessionInfo()),
+  file.path(env_dir, "R_sessionInfo.txt")
+)
+
+# Versions of all loaded R packages
+pkgs <- sort(loadedNamespaces())
+
+pkg_versions <- data.frame(
+  Package = pkgs,
+  Version = vapply(
+    pkgs,
+    function(pkg) as.character(packageVersion(pkg)),
+    character(1)
+  )
+)
+
+write.csv(
+  pkg_versions,
+  file.path(env_dir, "R_package_versions.csv"),
+  row.names = FALSE
+)
+```

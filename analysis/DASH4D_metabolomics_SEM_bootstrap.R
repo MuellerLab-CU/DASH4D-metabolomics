@@ -273,6 +273,7 @@ run_sem_joint_boot_v2 <- function(metab_mat,
   
   close(pb)
   
+# Failed or non-converged bootstrap runs are excluded before percentile intervals are computed;
   boot_list <- boot_list[!sapply(boot_list, is.null)]
   all_names <- Reduce(union, lapply(boot_list, names))
   boot_raw <- do.call(rbind, lapply(boot_list, function(x) x[all_names]))
@@ -325,6 +326,7 @@ run_sem_joint_boot_v2 <- function(metab_mat,
 
 
 
+## This entry point expects eight command-line arguments (sample, diet, outcome, bootstrap count, cores, input RData, output object name, and output RData); document the actual HPC invocation in Section 4.2.
 args <- commandArgs(trailingOnly=TRUE)
 
 sample <- args[1]
